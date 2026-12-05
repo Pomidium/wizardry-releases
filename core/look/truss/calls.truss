@@ -1,0 +1,126 @@
+// How calls and results read.
+
+// A name as words, appended to `owner`: "plugin_load" is "plugin load".
+function words(owner: Storage<UInt8>, input: &Slice<UInt8>, text: Field) -> Storage<UInt8>
+    effects { read(input) }
+{
+    squash(owner, input, text.at, text.stop, true)
+}
+
+// Whether a title already starts with the plugin's name.
+function mine(title: &Slice<UInt8>, owner: &Slice<UInt8>) -> Bool
+    effects { read(title), read(owner) }
+{
+    if begins(title, 0, title.len, owner) == false { return false }
+    title.len == owner.len or title[owner.len] == ' '
+}
+
+// What a call is named by.
+const TITLE: UInt8 = 0   // the title the action set for itself
+const NAME: UInt8 = 1    // its name as it is: Pi's own tools keep theirs
+const SAID: UInt8 = 2    // its name as words, which already starts with the plugin's
+const OWNED: UInt8 = 3   // the plugin, then its name as words
+
+// Laws: a title an action sets for itself is shown as it is; and without one, Pi's own tools
+// keep their names.
+function title_kind(titled: Bool, native: Bool, mine: Bool) -> UInt8
+    ensures (if titled { result == 0 } else { if native { result == 1 } else { result >= 2 } })
+    terminates
+{
+    if titled { return TITLE }
+    if native { return NAME }
+    if mine { SAID } else { OWNED }
+}
+
+// What the user sees a call named as: the plugin, then what it did. `plugin_load` from `cordis`
+// reads "cordis plugin load".
+function action_title(input: &Slice<UInt8>, title: Field, native: Bool, name: Field, owner: Field) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    let a = match allocate<UInt8>(name.stop - name.at + 1) { Success(o) => o, Error(_) => { return } }
+    let b = match allocate<UInt8>(owner.stop - owner.at + 1) { Success(o) => o, Error(_) => { release_storage(a); return } }
+    let said = words(a, input, name)
+    let plugin = words(b, input, owner)
+    let kind = title_kind(title.stop > title.at, native, mine(&said, &plugin))
+    if kind == TITLE { put(input, title.at, title.stop) } else if kind == NAME { put(input, name.at, name.stop) } else {
+        if kind == OWNED {
+            say(&plugin)
+            write_byte(' ')
+        }
+        say(&said)
+    }
+    release_storage(said)
+    release_storage(plugin)
+}
+
+// Text as the terminal shows it: no carriage returns, tabs as three spaces, `pad` after each newline.
+function expanded(input: &Slice<UInt8>, text: Field, pad: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable at = text.at
+    while at < text.stop and at < input.len {
+        let byte = input[at]
+        if byte == '\t' { say(&"   ") } else if byte == '\n' {
+            write_byte('\n')
+            put(input, pad.at, pad.stop)
+        } else if byte != '\r' { write_byte(byte) }
+        at = at + 1
+    }
+}
+
+// The part of a result the user is shown, and how many lines are one keypress away.
+record View {
+    shown: UnsignedWord,
+    more: UnsignedWord,
+}
+
+// Of `lines` lines, how many are shown: all of them when expanded, and the first `limit` otherwise.
+//
+// Laws: a collapsed result accounts for every line, the ones shown plus the ones counted as
+// hidden; an expanded result is shown whole; and when no line is counted as hidden, none is.
+function view(lines: UnsignedWord, limit: UnsignedWord, expanded: Bool) -> View
+    ensures to_natural(result.shown) + to_natural(result.more) == to_natural(lines)
+        and (if expanded { result.more == 0 } else { true })
+        and (if result.more == 0 { result.shown == lines } else { true })
+    terminates
+{
+    if expanded or lines <= limit { View { shown: lines, more: 0 } } else { View { shown: limit, more: lines - limit } }
+}
+
+// What a call came back with, as a list: how many lines are hidden, whether there is nothing to
+// show (one empty line and none hidden), then the lines shown, the first ten unless expanded.
+function result_view(input: &Slice<UInt8>, output: Field, expanded: Bool) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    let owner = match allocate<UInt8>((output.stop - output.at) * 3 + 1) { Success(o) => o, Error(_) => { return } }
+    let text = expand(owner, input, output.at, output.stop)
+    let stop = trim_stop(&text, 0, text.len)
+    let mutable lines: UnsignedWord = 1
+    let mutable at: UnsignedWord = 0
+    while at < stop {
+        if text[at] == '\n' { lines = lines + 1 }
+        at = at + 1
+    }
+    let it = view(lines, 10, expanded)
+    put_count(it.more)
+    put_count(if lines == 1 and stop == 0 { 1 } else { 0 })
+    let mutable line: UnsignedWord = 0
+    let mutable begun: UnsignedWord = 0
+    at = 0
+    while at <= stop and line < it.shown {
+        if at == stop or text[at] == '\n' {
+            put_field(&text, begun, at)
+            begun = at + 1
+            line = line + 1
+        }
+        at = at + 1
+    }
+    release_storage(text)
+}
+
+// Whether a result has nothing to show: one empty line and none hidden.
+function blank_view(input: &Slice<UInt8>, shown: Fields, more: UnsignedWord) -> Bool
+    effects { read(input) }
+{
+    shown.n == 1 and shown.stop <= shown.at + 2 and more == 0
+}

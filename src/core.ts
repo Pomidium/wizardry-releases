@@ -1,10 +1,11 @@
 import bend from '../core/core.mjs'
 import { many, program } from '../truss/ask.mjs'
-import look from '../core/look.mjs'
 
-/** The parts of the core that are written in Truss: the command line (core/args/), export and delete (core/keep/). */
+/** The parts of the core that are written in Truss: the command line (core/args/), export and delete (core/keep/),
+ * what the user sees (core/look/). Each answer is kept: the same question is asked at every redraw. */
 const args = program(new URL('../core/args/', import.meta.url), 'args', { kept: true })
 const keep = program(new URL('../core/keep/', import.meta.url), 'keep', { kept: true })
+const look = program(new URL('../core/look/', import.meta.url), 'look', { kept: true })
 const bit = (value: boolean) => (value ? 1 : 0)
 
 /**
@@ -60,7 +61,7 @@ export interface Loaded {
 /** What goes, as it is sent: how many paths and of each how much is in it, then the links. */
 const gone = (rows: readonly Row[], links: readonly string[]) => [rows.length, rows.map(({ path, bytes }) => [path, bytes]), many(links)]
 
-const loaded = (items: readonly Loaded[]) => list(items.map(({ name, state, source }) => ({ $: 'Loaded', name, state, source })))
+const loaded = (items: readonly Loaded[]) => [items.length, items.map(({ name, state, source }) => [name, state, source])]
 
 /** A variable of the environment and what it is set to. */
 export interface Var {
@@ -210,27 +211,27 @@ export const core = {
   gateSummary: (params: string): string => bend.gate_summary(params),
 
   /** Items of these widths on as few lines as `width` allows: how many go on each line. */
-  pack: (widths: readonly number[], sep: number, width: number): number[] => array(look.pack(list(widths), sep, Math.max(0, width))),
+  pack: (widths: readonly number[], sep: number, width: number): number[] => look.listed('pack', many(widths), sep, Math.max(0, width)).map(Number),
   /** Where the header's text goes at this width. */
   layout(width: number, hatWidth: number): Layout {
-    const at: { $: 'Beside' | 'Under'; room: number } = look.layout(Math.max(0, width), hatWidth)
-    return { where: at.$, room: at.room }
+    const [where, room] = look.listed('layout', Math.max(0, width), hatWidth)
+    return { where: where as Layout['where'], room: Number(room) }
   },
   /** The header's rows with its text beside the cap. */
-  headerBeside: (hat: readonly string[], lines: readonly string[], hatWidth: number): string[] => array(look.header_beside(list(hat), list(lines), hatWidth)),
+  headerBeside: (hat: readonly string[], lines: readonly string[], hatWidth: number): string[] => look.listed('header_beside', many(hat), many(lines), hatWidth),
   /** The header's rows with its text under the cap. */
-  headerUnder: (hat: readonly string[], lines: readonly string[]): string[] => array(look.header_under(list(hat), list(lines))),
+  headerUnder: (hat: readonly string[], lines: readonly string[]): string[] => look.listed('header_under', many(hat), many(lines)),
   /** Whether the cap moves on this tick. */
-  capMoves: (viewport: boolean, atTop: boolean): boolean => look.cap_moves(viewport, atTop),
-  nextFrame: (frame: number): number => look.next_frame(frame),
+  capMoves: (viewport: boolean, atTop: boolean): boolean => look.said('cap_moves', bit(viewport), bit(atTop)) === '1',
+  nextFrame: (frame: number): number => Number(look.said('next_frame', frame)),
   /** Whether a result has nothing to show. */
-  blankView: (shown: readonly string[], more: number): boolean => look.blank_view(list(shown), more),
-  moreHint: (more: number): string => look.more_hint(more),
+  blankView: (shown: readonly string[], more: number): boolean => look.said('blank_view', many(shown), more) === '1',
+  moreHint: (more: number): string => look.said('more_hint', more),
   /** The plugins, one to a row with where each comes from. */
-  pluginRows: (plugins: readonly Loaded[]): string[] => array(look.plugin_rows(loaded(plugins))),
+  pluginRows: (plugins: readonly Loaded[]): string[] => look.listed('plugin_rows', loaded(plugins)),
   /** The plugins on one line, to be wrapped to the width. */
-  pluginLine: (plugins: readonly Loaded[]): string => look.plugin_line(loaded(plugins)),
-  indented: (rows: readonly string[]): string[] => array(look.indented(list(rows))),
+  pluginLine: (plugins: readonly Loaded[]): string => look.said('plugin_line', loaded(plugins)),
+  indented: (rows: readonly string[]): string[] => look.listed('indented', many(rows)),
   /** What `cordis_inspect` answers. */
   inspectText: (lines: readonly string[], idle: readonly string[]): string => bend.inspect_text(list(lines), list(idle)),
 
@@ -280,20 +281,20 @@ export const core = {
     array(bend.restart_args(list(rest), list(said), maybe(session))),
 
   /** A name as words: "plugin_load" is "plugin load". */
-  words: (text: string): string => look.words(text),
+  words: (text: string): string => look.said('words', text),
   /** Whether a title already starts with the plugin's name. */
-  mine: (title: string, owner: string): boolean => look.mine(title, owner),
+  mine: (title: string, owner: string): boolean => look.said('mine', title, owner) === '1',
   /** What the user sees a call named as. */
   actionTitle: (title: string | undefined, native: boolean, name: string, owner: string): string =>
-    look.action_title(title ?? '', native, name, owner),
+    look.said('action_title', title ?? '', bit(native), name, owner),
   /** One argument value on the title line: on one line, and cut short. */
   brief: (text: string): string => bend.brief(text),
   /** Text as the terminal shows it, with `pad` after each newline. */
-  expand: (text: string, pad: string): string => look.expand(text, pad),
-  /** The lines of a result the user is shown, and how many more there are. */
-  resultView(output: string, expanded: boolean): { shown: string[]; more: number } {
-    const view: { shown: List<string>; more: number } = look.result_view(output, expanded)
-    return { shown: array(view.shown), more: view.more }
+  expand: (text: string, pad: string): string => look.said('expand', text, pad),
+  /** The lines of a result the user is shown, how many more there are, and whether there is nothing to show. */
+  resultView(output: string, expanded: boolean): { shown: string[]; more: number; blank: boolean } {
+    const [more, blank, ...shown] = look.listed('result_view', output, bit(expanded))
+    return { shown, more: Number(more), blank: blank === '1' }
   },
 
   /** The actions in front of the agent after it drops some and takes some up. */
@@ -311,13 +312,13 @@ export const core = {
   updated: (line: string): boolean => bend.updated(line),
 
   /** The logo: a wizard's cap, row by row. */
-  hat: (): string[] => array(look.hat()),
+  hat: (): string[] => look.listed('hat'),
   /** The cap's rows on one frame of its twinkle. */
-  hatFrame: (frame: number): string[] => array(look.hat_frame(frame)),
+  hatFrame: (frame: number): string[] => look.listed('hat_frame', frame),
   /** The frames of the small cap that stands where Pi's spinner did. */
-  smallHat: (): string[] => array(look.small_hat()),
+  smallHat: (): string[] => look.listed('small_hat'),
   /** The theme color a piece of a cap is drawn in, by its first character. */
-  ink: (part: string): string => look.ink(part),
+  ink: (part: string): string => look.said('ink', part),
 
   /** A plugin in the header. */
   label: (name: string, state: string): string => bend.label(name, state),

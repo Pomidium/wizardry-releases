@@ -1,0 +1,83 @@
+// The logo: a wizard's cap, and the small cap that stands where Pi's spinner did.
+
+// The cap's rows, one after another. Plain ASCII, every row WIDE across.
+const WIDE: UnsignedWord = 20
+const ROWS: UnsignedWord = 7
+
+// A spark on or around the cap: what it shows at `row` and `col` on frame `at` of eight, or 0
+// where no spark sits. The first frame of every spark is what the plain cap has there.
+function spark(row: UnsignedWord, col: UnsignedWord, at: UnsignedWord) -> UInt8
+    requires at < 8
+    terminates
+{
+    if row == 2 and col == 9 { let frames = "*+*.  .*"; return frames[at] }
+    if row == 3 and col == 11 { let frames = ". .*+*. "; return frames[at] }
+    if row == 4 and col == 8 { let frames = "*.  .*+*"; return frames[at] }
+    if row == 0 and col == 13 { let frames = "  .*.   "; return frames[at] }
+    if row == 1 and col == 5 { let frames = "     .*."; return frames[at] }
+    if row == 2 and col == 16 { let frames = " .+.    "; return frames[at] }
+    0
+}
+
+// The cap's rows on one frame of its twinkle, as a list; the frames come round every eight.
+// Every frame has the plain cap's shape, so nothing beside or below it moves; with `plain`,
+// the cap as it is drawn still.
+function hat_frame(frame: UnsignedWord, plain: Bool) -> ()
+    effects { write_stdout }
+{
+    let rows = "         /\\                 /  \\               / *  \\             /    . \\           /  *     \\      ___/__________\\___ (__________________)"
+    let at = frame modulo 8
+    let mutable row: UnsignedWord = 0
+    while row < ROWS {
+        let wide = WIDE
+        put_number(wide)
+        write_byte('\n')
+        let mutable col: UnsignedWord = 0
+        while col < wide {
+            let lit: UInt8 = if plain { 0 } else { spark(row, col, at) }
+            let spot = row * WIDE + col
+            if lit != 0 { write_byte(lit) } else if spot < 140 { write_byte(rows[spot]) }
+            col = col + 1
+        }
+        row = row + 1
+    }
+}
+
+// The small cap: a spark drifting off its tip, one frame per row, every one seven wide so the
+// message beside it stays put.
+function small_hat() -> ()
+    effects { write_stdout }
+{
+    put_word(&"_/\\_   ")
+    put_word(&"_/\\_.  ")
+    put_word(&"_/\\_*  ")
+    put_word(&"_/\\_ + ")
+    put_word(&"_/\\_ * ")
+    put_word(&"_/\\_  .")
+}
+
+// The theme colors the caps are drawn in: blues and greys, in both themes.
+const ACCENT: UInt8 = 0
+const LINK: UInt8 = 1
+const DIM: UInt8 = 2
+const TEXT: UInt8 = 3
+
+// The theme color a piece of a cap is drawn in, by its first character: the cap in the accent
+// blue, a spark pale blue at its brightest and grey as it fades.
+//
+// Law: every piece of a cap is drawn in one of the four.
+function ink(first: UInt8) -> UInt8
+    ensures result <= 3
+    terminates
+{
+    if first == '+' { return TEXT }
+    if first == '*' { return LINK }
+    if first == '.' { return DIM }
+    ACCENT
+}
+
+function put_ink(color: UInt8) -> ()
+    effects { write_stdout }
+{
+    if color == TEXT { say(&"text") } else if color == LINK { say(&"mdLink") } else if color == DIM { say(&"dim") } else { say(&"accent") }
+}

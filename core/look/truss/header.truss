@@ -1,0 +1,260 @@
+// The header: how its hints pack onto lines, where its text goes, and its rows.
+
+// A width as it stands in a list, or nothing where the list has ended.
+function width_at(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let it = field(input, at)
+    if it.ok { it } else { Field { ok: true, at: at, stop: at } }
+}
+
+// Items of these widths on as few lines as `width` allows, none broken in two: how many go on
+// each line, in order, as a list. The next item joins the line being filled when there is one
+// and the item fits after a separator; otherwise the line ends and the item starts the next.
+// Answers how many items were placed.
+//
+// Law: packing places every one of them, whatever the width.
+function pack(input: &Slice<UInt8>, widths: Fields, sep: UnsignedWord, width: UnsignedWord) -> UnsignedWord
+    effects { read(input), write_stdout }
+    ensures result == widths.n
+{
+    let mutable placed: UnsignedWord = 0
+    let mutable on_line: UnsignedWord = 0
+    let mutable used: UnsignedWord = 0
+    let mutable cursor = widths.at
+    let mutable i: UnsignedWord = 0
+    while i < widths.n
+        invariant i <= widths.n and on_line <= i and placed == i - on_line
+    {
+        let it = width_at(input, cursor)
+        let wide = count(input, it)
+        // Widths are of what fits a terminal: none is so large that adding two overflows.
+        let fits = on_line > 0 and wide <= 1000000000 and sep <= 1000000000 and used <= 1000000000000 and used + sep + wide <= width
+        if fits {
+            on_line = on_line + 1
+            used = used + sep + wide
+        } else {
+            if on_line > 0 { put_count(on_line) }
+            placed = placed + on_line
+            on_line = 1
+            used = if wide <= 1000000000 { wide } else { 1000000000 }
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+    if on_line > 0 { put_count(on_line) }
+    placed + on_line
+}
+
+// Where the header's text goes: beside the cap when at least 36 columns are left there, and
+// under it otherwise, with how wide the text may be. One column of margin, the cap, three of
+// gap, then the text.
+function placing(width: UnsignedWord, hat_width: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    let taken = if hat_width <= 1000000000 { hat_width + 4 } else { 1000000000 }
+    let room = if width > taken { width - taken } else { 0 }
+    if room >= 36 {
+        put_word(&"Beside")
+        put_count(room)
+    } else {
+        put_word(&"Under")
+        put_count(if width > 2 { width - 1 } else { 1 })
+    }
+}
+
+// The `n`th field of a list, or an empty one when the list is shorter.
+function nth(input: &Slice<UInt8>, list: Fields, n: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let none = Field { ok: true, at: list.at, stop: list.at }
+    if n >= list.n { return none }
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = field(input, cursor)
+        if it.ok == false { return none }
+        cursor = it.stop
+        i = i + 1
+    }
+    let it = field(input, cursor)
+    if it.ok { it } else { none }
+}
+
+function spaces(n: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        write_byte(' ')
+        i = i + 1
+    }
+}
+
+// The header's rows with its text beside the cap: the text sits against the brim, and when
+// there is more of it than cap it starts at the tip and runs on below.
+function header_beside(input: &Slice<UInt8>, hat: Fields, lines: Fields, hat_width: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let tall = if hat.n > lines.n { hat.n } else { lines.n }
+    // The text begins this many rows down, so that it ends at the brim.
+    let down = if hat.n > lines.n { hat.n - lines.n } else { 0 }
+    let mutable row: UnsignedWord = 0
+    while row < tall {
+        let left = nth(input, hat, row)
+        let left_size = if row < hat.n { left.stop - left.at } else { hat_width }
+        let line = if row >= down { nth(input, lines, row - down) } else { Field { ok: true, at: lines.at, stop: lines.at } }
+        let line_size = line.stop - line.at
+        put_number(1 + left_size + (if line_size > 0 { 3 + line_size } else { 0 }))
+        write_byte('\n')
+        write_byte(' ')
+        if row < hat.n { put(input, left.at, left.stop) } else { spaces(hat_width) }
+        if line_size > 0 {
+            say(&"   ")
+            put(input, line.at, line.stop)
+        }
+        row = row + 1
+    }
+}
+
+// One column of margin, then the field.
+function margined(input: &Slice<UInt8>, list: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put_number(it.stop - it.at + 1)
+        write_byte('\n')
+        write_byte(' ')
+        put(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// The header's rows with its text under the cap.
+function header_under(input: &Slice<UInt8>, hat: Fields, lines: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    margined(input, hat)
+    put_word(&" ")
+    margined(input, lines)
+}
+
+// The cap moves only while redrawing it is cheap: on a screen of its own, or while nothing has
+// scrolled away above it.
+//
+// Law: the cap stays still once it has scrolled away on the main screen.
+function cap_moves(viewport: Bool, at_top: Bool) -> Bool
+    ensures (if viewport == false and at_top == false { result == false } else { result == true })
+    terminates
+{
+    viewport or at_top
+}
+
+// A plugin that is loaded, as it stands in the input: its name, its state, where it comes from.
+record Loaded {
+    ok: Bool,
+    name: Field,
+    state: Field,
+    source: Field,
+}
+
+function loaded(input: &Slice<UInt8>, at: UnsignedWord) -> Loaded
+    effects { read(input) }
+{
+    let name = field(input, at)
+    let state = field(input, name.stop)
+    let source = field(input, state.stop)
+    Loaded { ok: name.ok and state.ok and source.ok, name: name, state: state, source: source }
+}
+
+// A plugin in the header: its name, and its state when that is not "active".
+function label(input: &Slice<UInt8>, it: Loaded) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, it.name.at, it.name.stop)
+    if is(input, it.state, &"active") == false {
+        say(&" (")
+        put(input, it.state.at, it.state.stop)
+        say(&")")
+    }
+}
+
+// How long a plugin's label is: in bytes, or in characters.
+function label_size(input: &Slice<UInt8>, it: Loaded, in_chars: Bool) -> UnsignedWord
+    effects { read(input) }
+{
+    let name = if in_chars { chars(input, it.name.at, it.name.stop) } else { it.name.stop - it.name.at }
+    if is(input, it.state, &"active") { return name }
+    name + 3 + (if in_chars { chars(input, it.state.at, it.state.stop) } else { it.state.stop - it.state.at })
+}
+
+// The plugins, one to a row with where each comes from, the names in a column.
+function plugin_rows(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable widest: UnsignedWord = 0
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = loaded(input, cursor)
+        if it.ok == false { return }
+        let wide = label_size(input, it, true)
+        if wide > widest { widest = wide }
+        cursor = it.source.stop
+        i = i + 1
+    }
+    cursor = at
+    i = 0
+    while i < n {
+        let it = loaded(input, cursor)
+        if it.ok == false { return }
+        let pad = widest - label_size(input, it, true)
+        put_number(2 + label_size(input, it, false) + pad + 2 + (it.source.stop - it.source.at))
+        write_byte('\n')
+        say(&"  ")
+        label(input, it)
+        spaces(pad)
+        say(&"  ")
+        put(input, it.source.at, it.source.stop)
+        cursor = it.source.stop
+        i = i + 1
+    }
+}
+
+// The plugins on one line, to be wrapped to the width.
+function plugin_line(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = loaded(input, cursor)
+        if it.ok == false { return }
+        if i > 0 { say(&", ") }
+        label(input, it)
+        cursor = it.source.stop
+        i = i + 1
+    }
+}
+
+function indented(input: &Slice<UInt8>, rows: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = rows.at
+    let mutable i: UnsignedWord = 0
+    while i < rows.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put_number(it.stop - it.at + 2)
+        write_byte('\n')
+        say(&"  ")
+        put(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}

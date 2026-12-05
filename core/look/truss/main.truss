@@ -1,0 +1,92 @@
+// What the user sees: how calls and results read, the header, and the cap. Part of wizardry's
+// core.
+//
+// The host (src/core.ts) asks one thing per run, and keeps each answer: these are asked again
+// at every redraw. wire/wire.truss says how.
+
+// The field at `at`, or an empty one where the input has ended: what is asked says how many it reads.
+function maybe(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let it = field(input, at)
+    if it.ok { it } else { Field { ok: true, at: at, stop: at } }
+}
+
+// What is asked with no more than a few texts, numbers and yes or no.
+function simple(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field, d: Field) -> Bool
+    effects { host_io, read(input), write_stdout }
+{
+    if is(input, op, &"hat") { hat_frame(0, true); return true }
+    if is(input, op, &"hat_frame") { hat_frame(count(input, a), false); return true }
+    if is(input, op, &"small_hat") { small_hat(); return true }
+    if is(input, op, &"ink") { put_ink(ink(if a.stop > a.at and a.at < input.len { input[a.at] } else { 0 })); return true }
+    if is(input, op, &"words") {
+        let owner = match allocate<UInt8>(a.stop - a.at + 1) { Success(o) => o, Error(_) => { return false } }
+        let said = words(owner, input, a)
+        say(&said)
+        release_storage(said)
+        return true
+    }
+    if is(input, op, &"mine") {
+        put_bool(same(input, a, b) or (begins(input, a.at, a.stop, &input[b.at..b.stop]) and a.stop - a.at > b.stop - b.at and input[a.at + (b.stop - b.at)] == ' '))
+        return true
+    }
+    if is(input, op, &"action_title") { action_title(input, a, yes(input, b), c, d); return true }
+    if is(input, op, &"expand") { expanded(input, a, b); return true }
+    if is(input, op, &"result_view") { result_view(input, a, yes(input, b)); return true }
+    if is(input, op, &"layout") { placing(count(input, a), count(input, b)); return true }
+    if is(input, op, &"cap_moves") { put_bool(cap_moves(yes(input, a), yes(input, b))); return true }
+    if is(input, op, &"next_frame") { put_number((count(input, a) + 1) modulo 8); return true }
+    if is(input, op, &"more_hint") {
+        say(&"... (")
+        put_number(count(input, a))
+        say(&" more lines,")
+        return true
+    }
+    if is(input, op, &"plugin_rows") { plugin_rows(input, a.stop, count(input, a)); return true }
+    if is(input, op, &"plugin_line") { plugin_line(input, a.stop, count(input, a)); return true }
+    false
+}
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"look"); return 0 }
+    let a = maybe(input, op.stop)
+    let b = maybe(input, a.stop)
+    let c = maybe(input, b.stop)
+    let d = maybe(input, c.stop)
+    if simple(input, op, a, b, c, d) { return 0 }
+    // The rest begin with a list.
+    let first = fields(input, op.stop)
+    if first.ok == false { return 64 }
+    if is(input, op, &"indented") { indented(input, first); return 0 }
+    let after = maybe(input, first.stop)
+    if is(input, op, &"blank_view") { put_bool(blank_view(input, first, count(input, after))); return 0 }
+    if is(input, op, &"pack") {
+        let width = field(input, after.stop)
+        if width.ok == false { return 64 }
+        pack(input, first, count(input, after), count(input, width));
+        return 0
+    }
+    let second = fields(input, first.stop)
+    if second.ok == false { return 64 }
+    if is(input, op, &"header_under") { header_under(input, first, second); return 0 }
+    if is(input, op, &"header_beside") {
+        let hat_width = field(input, second.stop)
+        if hat_width.ok == false { return 64 }
+        header_beside(input, first, second, count(input, hat_width))
+        return 0
+    }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}

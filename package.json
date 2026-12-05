@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && chmod +x dist/bin.js",
     "truss": "sh truss/build.sh",
-    "core": "bend PROOF.bend && bend bend/core.bend -o core/core.mjs && for m in look; do (cd bend/$m && bend PROOF.bend && bend $m.bend -o ../../core/$m.mjs) || exit 1; done && cd defaults/defintire && bend PROOF.bend && bend reading.bend -o core.mjs && cd ../.. && npm run truss",
+    "core": "bend PROOF.bend && bend bend/core.bend -o core/core.mjs && cd defaults/defintire && bend PROOF.bend && bend reading.bend -o core.mjs && cd ../.. && npm run truss",
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {

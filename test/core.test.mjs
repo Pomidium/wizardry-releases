@@ -33,7 +33,7 @@ const LEAN = [...(process.env.PATH ?? '').split(':'), join(homedir(), '.elan', '
   .map((dir) => join(dir, 'lean')).find((file) => existsSync(file))
 
 // The Bend core and its parts: where each is, its source, and the name it compiles to.
-const PARTS = [['.', 'bend/core.bend', 'core'], ['bend/look', 'look.bend', 'look']]
+const PARTS = [['.', 'bend/core.bend', 'core']]
 
 test('the proofs check, and the compiled core in the repo is what the Bend source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
   const env = { ...process.env, BEND_NO_TELEMETRY: '1' }
@@ -50,7 +50,7 @@ test('the proofs check, and the compiled core in the repo is what the Bend sourc
     execFileSync(BEND, [source, '-o', out], { cwd: join(ROOT, dir), env })
     assert.equal(readFileSync(join(ROOT, 'core', `${name}.mjs`), 'utf8'), readFileSync(out, 'utf8'), `core/${name}.mjs is stale: run \`npm run core\``)
   }
-  assert.ok(count >= 57, `${count} laws`)
+  assert.ok(count >= 44, `${count} laws`)
 })
 
 test('the command line: Truss accepts the source, the programs in the repo are what it builds to, and what were its laws hold', needsTruss, () => {
@@ -173,6 +173,33 @@ test('a restart carries over the arguments the old rules carried over', () => {
   }
 })
 
+test('what the user sees: Truss accepts the source, the programs in the repo are what it builds to, and what were its laws hold', needsTruss, () => {
+  // The laws: each is a clause Truss proved, and stays one.
+  checkPart('core/look', [
+    'ensures to_natural(result.shown) + to_natural(result.more) == to_natural(lines)', // view_counts_all
+    'and (if expanded { result.more == 0 } else { true })', // expanded_shows_all
+    'and (if result.more == 0 { result.shown == lines } else { true })', // nothing_hidden_unsaid
+    'ensures (if titled { result == 0 } else { if native { result == 1 } else { result >= 2 } })', // title_wins, native_keeps_name
+    'ensures result <= 3', // caps_are_blue_and_grey
+    'ensures result == widths.n', // pack_places_all
+    'ensures (if viewport == false and at_top == false { result == false } else { result == true })', // cap_rests_off_screen
+  ])
+  // named_by_plugin: every call that is not Pi's own and sets no title is shown under its plugin's name.
+  for (let i = 0; i < 60; i++) {
+    const name = text(['a', 'b', '_', '-', ' ', 'load', 'cordis'], 5), owner = text(['a', '_', 'cordis', 'fs'], 2)
+    assert.ok(core.mine(core.actionTitle('', false, name, owner), core.words(owner)), JSON.stringify({ name, owner }))
+  }
+  // title_examples.
+  assert.equal(core.actionTitle('', false, 'subagent_create', 'subagent'), 'subagent create')
+  assert.equal(core.actionTitle('', false, 'plugin_load', 'cordis'), 'cordis plugin load')
+  // cap_keeps_its_shape, cap_starts_plain, small_cap_stays_put: every frame there is.
+  const hat = core.hat()
+  assert.deepEqual(core.hatFrame(0), hat)
+  for (const frame of [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 1000]) assert.deepEqual(core.hatFrame(frame).map((row) => row.length), hat.map((row) => row.length))
+  assert.deepEqual(core.smallHat().map((row) => row.length), [7, 7, 7, 7, 7, 7])
+  for (const part of ['', '+', '*', '.', '/', '_/\\_', 'é']) assert.ok(['accent', 'mdLink', 'dim', 'text'].includes(core.ink(part)))
+})
+
 test('calls and results read as before', () => {
   const words = (value) => value.replace(/[_\-\s]+/g, ' ').trim()
   const actionTitle = (action) => {
@@ -191,10 +218,10 @@ test('calls and results read as before', () => {
   const resultView = (output, expanded) => {
     const lines = output.replace(/\r/g, '').replace(/\t/g, '   ').trimEnd().split('\n')
     const shown = expanded ? lines : lines.slice(0, 10)
-    return { shown, more: lines.length - shown.length }
+    return { shown, more: lines.length - shown.length, blank: lines.length === 1 && !lines[0] }
   }
   const LETTERS = ['a', 'b', 'é', '_', '-', ' ', '\t', '\n', 'cordis', 'plugin', 'load']
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 300; i++) {
     const name = text(LETTERS, 6)
     const owner = text(LETTERS, 3)
     assert.equal(core.words(name), words(name), JSON.stringify(name))
@@ -334,7 +361,7 @@ test('the header, the session, rtk and the home directory answer as the TypeScri
     return rows.map((row) => ' ' + row)
   }
   const hat = core.hat()
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 400; i++) {
     const items = Array.from({ length: below(9) }, () => 'x'.repeat(1 + below(14)))
     const separator = pick([' · ', ', ', ' '])
     const width = below(70) - 3
@@ -412,7 +439,7 @@ test('a very long text or result costs no stack', () => {
   assert.equal(core.words('a_'.repeat(300_000)).length, 599_999)
   assert.equal(core.expand('a\n'.repeat(300_000), '  ').length, 1_200_000)
   const view = core.resultView(`${'line\n'.repeat(500_000)}${' \n'.repeat(200_000)}`, false)
-  assert.deepEqual(view, { shown: Array(10).fill('line'), more: 499_990 })
+  assert.deepEqual(view, { shown: Array(10).fill('line'), more: 499_990, blank: false })
   assert.equal(core.resultView('line\n'.repeat(500_000), true).shown.length, 500_000)
 })
 

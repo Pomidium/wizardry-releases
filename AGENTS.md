@@ -96,10 +96,10 @@ Read in this order:
 |---|---|
 | `bend/core.bend` | What wizardry decides, computes or says, in Bend: which plugins load and what switching one off or on writes down, what a restart carries over and when it happens, text helpers (`clip`, `squash`, `lines`), what `focus` leaves active, which actions wait and what a repeated failure says, what `update` and rtk lead to, the standing prompt, where wizardry's directory is, where Pi is pointed and what comes over from its own setup, and the messages |
 | `LAWS.bend`, `PROOF.bend` | What must hold of those decisions for every input, and the proofs. The lemmas every proof leans on (`same`, `alike`, `add_zero`) are here |
-| `bend/look/` | `look.bend`: how calls and results read, the header's layout and the cap's frames and colors. With its `LAWS.bend` and `PROOF.bend` |
+| `core/look/` | What the user sees, in Truss: `truss/` (`calls.truss` how calls and results read, `header.truss` the header's layout and rows, `caps.truss` the cap's frames and colors, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/look` |
 | `core/args/` | The command line, in Truss: `truss/` (`args.truss` how it splits between wizardry and Pi, `said.truss` what is said of it, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/args` |
 | `core/keep/` | Export and delete, in Truss: `truss/` (`paths.truss` what lies inside what, `export.truss` what an export holds and how a conversation reads in it, `delete.truss` what `delete` may remove and when, `asked.truss` their command line, `said.truss` what they say, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/keep` |
-| `core/*.mjs` | The compiled Bend, committed: `core.mjs`, `look.mjs`. Never edit them; `npm run core` writes them |
+| `core/core.mjs` | The compiled Bend, committed. Never edit it; `npm run core` writes it |
 | `src/core.ts` | The only importer of the compiled Bend and of the core's Truss programs: arrays in, arrays out, no decisions |
 | `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Bend answered. Nothing here decides or computes |
 | `src/boot.ts` | Building the Cordis root: `Actions`, `Plugins`, the builtin set, plugin directories |
@@ -155,7 +155,7 @@ What stays TypeScript or JavaScript, and why, so that nobody has to work it out 
 
 If you find TypeScript that decides or computes and is not on this list, it is a leftover: move it.
 
-- **A new decision goes in `bend/core.bend`**, or in the part it belongs to (`bend/look/`), with a one-line crossing in `src/core.ts`. If a rule must hold for
+- **A new decision goes in `bend/core.bend`**, with a one-line crossing in `src/core.ts`. If a rule must hold for
   every input, state it in the `LAWS.bend` beside it and prove it in that `PROOF.bend`. A part
   imports the core as `C` and never the other way round; no file here is to pass 1000 lines:
   when one would, give the concern a folder of its own.
@@ -182,7 +182,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line) and `core/keep/` (export and delete) are done; look and `bend/core.bend` follow, each to `core/<part>/`. Until a part is moved it stays Bend, and
+The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line), `core/keep/` (export and delete) and `core/look/` (what the user sees) are done; `bend/core.bend` follows, to `core/core/`. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/` (its `package.truss` names it and the one
@@ -206,6 +206,15 @@ the rules above hold for it.
 - **Of the command line's seven laws** one is a clause Truss proves (`own_theme` in
   `args.truss`); six are tests on generated arguments: they say which arguments come out, in
   which order, and Truss cannot state what a def writes.
+- **Of look's thirteen laws** eight are clauses Truss proves (`view` for what a collapsed and
+  an expanded result show, `title_kind`, `ink`, `pack`, `cap_moves`); five are tests, three of
+  them over every frame there is (the cap keeps its shape, starts plain, the small cap is seven
+  wide) and two about a title as it reads.
+- **What a redraw costs** (300 calls and results and the header, `kept` answers): 4 ms, where
+  the compiled Bend took 38 ms, since nothing is asked twice. The first time each is drawn
+  costs a run, about 2 ms a call: a conversation of 300 calls opened again takes 0.6 s to draw
+  where it took 0.06 s. One question per result (`result_view` also says whether there is
+  nothing to show), not two: keep it so.
 - **Of export and delete's six laws** five are in three clauses Truss proves: `goes` (nothing
   without --yes, nothing when the export failed), `doomed` (never the user's home, never the
   export) and `old_counts` (the old setup never takes wizardry along). Each is stated on the

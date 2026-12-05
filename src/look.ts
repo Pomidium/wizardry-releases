@@ -19,8 +19,8 @@ export function themeArgs(argv: string[]) {
 }
 
 /**
- * The logo: a wizard's cap. Its rows, its sparks and what each shows on each frame are in Bend
- * (bend/core.bend), where it is proven that every frame has the plain cap's shape and that frame 0
+ * The logo: a wizard's cap. Its rows, its sparks and what each shows on each frame are in Truss
+ * (core/look/truss/caps.truss); that every frame has the plain cap's shape and that frame 0
  * is the plain cap, so a header that never animates shows the logo.
  */
 export const HAT = core.hat()
@@ -36,7 +36,7 @@ export function hatFrame(frame: number) {
 
 /**
  * Blues and greys only: the cap in the accent blue, a spark pale blue at its brightest and grey as
- * it fades. Which theme color a piece gets is decided in Bend, where it is proven to be one of four.
+ * it fades. Which theme color a piece gets is decided in Truss, where it is checked to be one of four.
  */
 function paint(row: string, theme: Theme) {
   return row.replace(/[*+.]|[^*+.]+/g, (part) => {
@@ -73,7 +73,7 @@ function compactHints() {
 
 /**
  * Join items onto as few lines as the width allows, without breaking one in two. How many go on
- * each line is decided in Bend from their widths, where it is proven that every item is placed.
+ * each line is decided in Truss from their widths, where it is checked that every item is placed.
  */
 function pack(items: string[], separator: string, width: number) {
   let at = 0
@@ -168,7 +168,7 @@ export class Header implements Component {
       ...(this.expanded ? ['', ...expandedHints()] : pack(compactHints(), theme.fg('muted', ' · '), room)),
     ].flatMap((line) => (line ? wrapTextWithAnsi(line, Math.max(1, room)) : ['']))
 
-    // Where the text goes, and which row holds what, is decided in Bend: beside the cap, against
+    // Where the text goes, and which row holds what, is decided in Truss: beside the cap, against
     // its brim, when there is room, and under it otherwise. Wrapping and cutting are pi-tui's.
     const { where, room } = core.layout(width, hatWidth)
     const rows = where === 'Beside' ? core.headerBeside(hat, text(room), hatWidth) : core.headerUnder(hat, text(room))
@@ -235,9 +235,9 @@ export function callText(action: Pick<RegisteredAction, 'name' | 'owner' | 'titl
 
 /** What a call came back with, below its title: the first lines, and how many more there are. */
 export function resultText(output: string, theme: Theme, expanded: boolean) {
-  // The first ten lines unless expanded; which and how many are hidden is decided in Bend.
-  const { shown, more } = core.resultView(output, expanded)
-  if (core.blankView(shown, more)) return ''
+  // The first ten lines unless expanded; which and how many are hidden is decided in Truss.
+  const { shown, more, blank } = core.resultView(output, expanded)
+  if (blank) return ''
   const hint = more > 0
     ? `\n${theme.fg('muted', core.moreHint(more))} ${keyHint('app.tools.expand', 'to expand')}${theme.fg('muted', ')')}`
     : ''
