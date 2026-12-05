@@ -57,14 +57,14 @@ function field(input: &Slice<UInt8>, at: UnsignedWord) -> Field
     Field { ok: true, at: start, stop: start + size }
 }
 
-// A field read as a count.
+// A field read as a count: the digits it begins with, and nothing when it begins with none.
 function count(input: &Slice<UInt8>, it: Field) -> UnsignedWord
     effects { read(input) }
 {
     let mutable value: UnsignedWord = 0
     let mutable at = it.at
-    while at < it.stop and at < input.len and at - it.at < 12 {
-        if input[at] >= '0' and input[at] <= '9' { value = value * 10 + UnsignedWord(input[at] - '0') }
+    while at < it.stop and at < input.len and at - it.at < 15 and input[at] >= '0' and input[at] <= '9' {
+        value = value * 10 + UnsignedWord(input[at] - '0')
         at = at + 1
     }
     value
@@ -179,6 +179,21 @@ function put_word(bytes: &Slice<UInt8>) -> ()
     put_field(bytes, 0, bytes.len)
 }
 
+// A number as one item of a list that is answered.
+function put_count(value: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    let mutable digits: UnsignedWord = 1
+    let mutable left = value / 10
+    while left > 0 {
+        digits = digits + 1
+        left = left / 10
+    }
+    put_number(digits)
+    write_byte('\n')
+    put_number(value)
+}
+
 // Whether a field says yes: the host sends 1 for true.
 function yes(input: &Slice<UInt8>, it: Field) -> Bool
     effects { read(input) }
@@ -206,4 +221,4 @@ function is(input: &Slice<UInt8>, it: Field, name: &Slice<UInt8>) -> Bool
 }
 
 // The room for what is asked: more than any text the host sends.
-const ROOM: UnsignedWord = 4194304
+const ROOM: UnsignedWord = 67108864

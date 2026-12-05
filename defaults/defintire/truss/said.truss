@@ -1,0 +1,330 @@
+// What is said: to the judge, to an agent sent to climb, of a climb when it is over, and the
+// method itself.
+
+// A line that is not the first of what is said.
+function line(text: &Slice<UInt8>) -> ()
+    effects { read(text), write_stdout }
+{
+    write_byte('\n')
+    say(text)
+}
+
+function judge_system() -> ()
+    effects { write_stdout }
+{
+    say(&"You are a judge. You are given a definition and something to judge against it.")
+    line(&"Judge only by what the definition and the rubric say, not by what you would have preferred.")
+    line(&"Be consistent: the same thing gets the same answer every time.")
+}
+
+// What a judge is shown of a candidate: all of it, up to sixty thousand characters.
+function shown_to_judge(input: &Slice<UInt8>, text: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put_clipped(input, text.at, text.stop, 60000)
+}
+
+function judge_ask(input: &Slice<UInt8>, definition: Field, criterion: Field, statement: Field, rubric: Field, candidate: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"----- THE DEFINITION -----\n")
+    put(input, definition.at, definition.stop)
+    say(&"\n\n----- THE CRITERION: ")
+    put(input, criterion.at, criterion.stop)
+    say(&" -----\n")
+    put(input, statement.at, statement.stop)
+    say(&"\n\nRubric:\n")
+    put(input, rubric.at, rubric.stop)
+    say(&"\n\n----- WHAT IS JUDGED -----\n")
+    shown_to_judge(input, candidate)
+    say(&"\n----- END -----\n\n")
+    say(&"Reply with one whole number from 0 to 100 on the first line: where this stands on the criterion, by the rubric.")
+    line(&"Then one sentence saying why.")
+}
+
+function versus_ask(input: &Slice<UInt8>, definition: Field, a: Field, b: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"----- THE DEFINITION -----\n")
+    put(input, definition.at, definition.stop)
+    say(&"\n\n----- A -----\n")
+    shown_to_judge(input, a)
+    say(&"\n\n----- B -----\n")
+    shown_to_judge(input, b)
+    say(&"\n----- END -----\n\n")
+    say(&"Which of the two does better what the definition says, by its axioms and criteria?")
+    line(&"Reply with A, B or DRAW on the first line. Then one sentence saying why.")
+}
+
+// What an agent is told when it is sent to improve a candidate.
+function climb_brief(input: &Slice<UInt8>, definition: Field, file: Field, report: Field, hint: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Improve the file `")
+    put(input, file.at, file.stop)
+    say(&"` in this directory so that it scores higher against the definition below.")
+    line(&"It is scored by the definition's criteria and by nothing else: read them, find what holds the score down, and change that.")
+    line(&"Change only that file. Keep what already scores well. When you are done, reply in two sentences with what you changed and why it should score higher.")
+    say(&"\n\n----- THE DEFINITION -----\n")
+    put(input, definition.at, definition.stop)
+    say(&"\n\n----- HOW IT SCORES NOW -----\n")
+    put(input, report.at, report.stop)
+    say(&"\n")
+    if hint.stop > hint.at {
+        line(&"What the one who asked for this suggests:")
+        line(&"")
+        put(input, hint.at, hint.stop)
+        line(&"")
+    }
+}
+
+// One attempt of a climb.
+function attempt_line(input: &Slice<UInt8>, round: UnsignedWord, n: UnsignedWord, score: UnsignedWord, best: UnsignedWord, how: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"  round ")
+    put_number(round)
+    say(&", attempt ")
+    put_number(n)
+    say(&": ")
+    thousandths(score)
+    say(&"/100")
+    if keeps(best, score) { say(&" — kept") }
+    if how.stop > how.at {
+        say(&" (")
+        put(input, how.at, how.stop)
+        say(&")")
+    }
+}
+
+// A climb when it is over: what it climbed and under which definition, the score it began and
+// ended with, and what the score rests on.
+record Climb {
+    name: Field,
+    file: Field,
+    began: UnsignedWord,
+    ended: UnsignedWord,
+    standing: Field,
+}
+
+// What a climb says when it is over: a line per attempt, and where the file as it was is kept.
+function climbed(input: &Slice<UInt8>, it: Climb, lines: Fields, backup: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Climbed \"")
+    put(input, it.file.at, it.file.stop)
+    say(&"\" against \"")
+    put(input, it.name.at, it.name.stop)
+    say(&"\": ")
+    thousandths(it.began)
+    say(&"/100 to ")
+    thousandths(it.ended)
+    say(&"/100 (")
+    put(input, it.standing.at, it.standing.stop)
+    say(&").\n")
+    if lines.n > 0 {
+        put_joined(input, lines, &"\n")
+        write_byte('\n')
+    }
+    if it.began < it.ended {
+        put(input, it.file.at, it.file.stop)
+        say(&" now holds the best attempt. What it was before is in ")
+        put(input, backup.at, backup.stop)
+        say(&".")
+    } else {
+        say(&"No attempt scored higher, so ")
+        put(input, it.file.at, it.file.stop)
+        say(&" is as it was.")
+    }
+}
+
+function option(input: &Slice<UInt8>, flag: &Slice<UInt8>, first: Field, second: Field) -> ()
+    effects { read(input), read(flag), write_stdout }
+{
+    let value = if first.stop > first.at { first } else { second }
+    if value.stop <= value.at { return }
+    put_word(flag)
+    put_field(input, value.at, value.stop)
+}
+
+// What an agent sent to climb runs on: what the user chose for deployed agents (/default-agent),
+// and otherwise what this session is on.
+function agent_args(input: &Slice<UInt8>, model: Field, session_model: Field, thinking: Field, session_thinking: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    option(input, &"--model", model, session_model)
+    option(input, &"--thinking", thinking, session_thinking)
+}
+
+// How a tool that is not there is installed, inside wizardry's own directory, so that it is
+// apart from everything else on the machine and goes when wizardry does.
+function install_line(input: &Slice<UInt8>, home: Field, tool: &Slice<UInt8>) -> ()
+    effects { read(input), read(tool), write_stdout }
+{
+    say(&"`UV_TOOL_DIR=")
+    put(input, home.at, home.stop)
+    say(&"/tools UV_TOOL_BIN_DIR=")
+    put(input, home.at, home.stop)
+    say(&"/bin UV_PYTHON_INSTALL_DIR=")
+    put(input, home.at, home.stop)
+    say(&"/tools/python uv tool install --python 3.12 ")
+    say(tool)
+    say(&"`")
+}
+
+function jacobian_line(input: &Slice<UInt8>, at: Field, home: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if at.stop <= at.at {
+        say(&"- jacobian (exact, typed mathematical operations) is not installed. Exact criteria are then scripts of your own. It takes about 350 MB, so ask before installing it: ")
+        install_line(input, home, &"jacobian")
+        return
+    }
+    say(&"- jacobian is installed (`")
+    put(input, at.at, at.stop)
+    say(&"`): for a criterion that is a mathematical quantity, let its command call `")
+    put(input, at.at, at.stop)
+    say(&" run <operation> --json '{...}'` (`")
+    put(input, at.at, at.stop)
+    say(&" catalog` lists the operations, `")
+    put(input, at.at, at.stop)
+    say(&" inspect <operation>` shows one contract). It answers in JSON, and its results are exact where they claim to be, which is what an exact criterion needs.")
+}
+
+function hillclimb_line(input: &Slice<UInt8>, at: Field, home: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if at.stop <= at.at {
+        say(&"- hillclimb (long searches over programs, scored by a verifier) is not installed. `defintire_climb` climbs any file with the agents this session deploys. It takes about 250 MB, so ask before installing it: ")
+        install_line(input, home, &"hillclimb")
+        return
+    }
+    say(&"- hillclimb is installed (`")
+    put(input, at.at, at.stop)
+    say(&"`): when every criterion is a command and the thing improved is a program, a long search is its work. In a folder of its own: `")
+    put(input, at.at, at.stop)
+    say(&" init`, `")
+    put(input, at.at, at.stop)
+    say(&" climber get greedy`, `")
+    put(input, at.at, at.stop)
+    say(&" problem new <id>`; put the definition's commands in the problem's `score.py` (it writes {\"score\": ...} to $HILLCLIMB_RESULT) and set `metric` and `higher_is_better` in `problem.yaml`; `")
+    put(input, at.at, at.stop)
+    say(&" verify <id>` after every edit; then `")
+    put(input, at.at, at.stop)
+    say(&" run <id> --budget 1h`, which carries on in the background (`")
+    put(input, at.at, at.stop)
+    say(&" status`, `")
+    put(input, at.at, at.stop)
+    say(&" summit`).")
+}
+
+// The method: what `defintire` returns.
+function method(input: &Slice<UInt8>, hillclimb: Field, jacobian: Field, home: Field, saved: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"DEFINTIRE: say what a thing is, in mathematical form, so that it can be measured and then improved.")
+    line(&"")
+    line(&"It works for anything: a mathematical object, a good commit message, a fair schedule, a fast parser.")
+    line(&"A definition turns the word into objects and axioms; criteria turn the axioms into numbers; a number can be climbed.")
+    line(&"")
+    line(&"1. Define (`defintire_define`)")
+    line(&"- Start from the question the definition answers: what could nobody decide or measure without it? A definition")
+    line(&"  that answers no question is a description.")
+    line(&"- Objects: the things it speaks of, each with a symbol and a type ($m$ : String, $G = (V, E)$ : Graph, $f : X \\to \\mathbb{R}$).")
+    line(&"- Primitives: what is left undefined on purpose. Every definition stops somewhere; say where.")
+    line(&"- Axioms: conditions in notation, each holding of exactly the things defined ($|s(m)| \\le 72$, $\\forall x \\in X.\\ f(x) \\ge 0$).")
+    line(&"  Outside mathematics most axioms are choices: mark those `stipulated`, so that a choice is not read as a finding.")
+    line(&"- Examples and non-examples, and near misses above all: the thing that fails one axiom and no other is what")
+    line(&"  shows that axiom is needed. If no non-example can be found for an axiom, drop the axiom.")
+    line(&"- Try to break it before you keep it: look for something that satisfies every axiom and plainly is not the")
+    line(&"  thing, and for something that plainly is and fails one. Either is a reason to change the definition.")
+    line(&"- Where Bend can say it, say it in Bend too (`bend`): a type for the objects, a def or law for an axiom. Then")
+    line(&"  whether something is an instance is a check, not an opinion.")
+    line(&"- On paper and in reality (`complications`, required): list the cases reality brings that the definition did")
+    line(&"  not assume (the input that is missing, empty, zero or late; the estimate that is wrong), each with its")
+    line(&"  outcome: still an instance, not one, or outside what the definition speaks of. With none, it is refused.")
+    line(&"- Close the cases with a proof where you can: a Bend type with one constructor per case and one for everything")
+    line(&"  else, the outcome as a def on it, and a law `for c: Case`. The proof must answer every constructor. It cannot")
+    line(&"  show that the type lists every case the world has: hence the catch-all, and the list kept to be added to.")
+    line(&"- Let criteria run on the real thing, and answer for the complications: a missing file reads as the worst")
+    line(&"  score, not as an error nobody sees.")
+    line(&"")
+    line(&"2. Make it quantitative: criteria")
+    line(&"- A criterion ties a number to an axiom or to the definition's purpose: a name, a statement in notation, a")
+    line(&"  weight, the readings that count as worst and best, and how the reading is taken.")
+    line(&"- exact: a command computes the very quantity (a count, a test passing, a proof checking). Prefer these.")
+    line(&"- proxy: a command computes a stand-in (a readability formula for clarity). Say what it stands in for.")
+    line(&"- judged: a model reads the candidate against a rubric and gives 0 to 100. Use it for what no script reaches,")
+    line(&"  and write the rubric so that two judges would agree: what 0 looks like, what 100 looks like.")
+    line(&"- gate: true on a criterion makes it stand for an axiom: the score can never be higher than where the")
+    line(&"  candidate stands on a gate, so what fails an axiom cannot score well by doing well elsewhere. Give a gate a")
+    line(&"  reading that still falls as the failure gets worse, or a climb has nothing to follow.")
+    line(&"- A command runs in the directory the definition was made in, with the candidate's path in $DEFINTIRE_CANDIDATE")
+    line(&"  and as its last argument, and prints the reading first on the last line of its output. Tools installed")
+    line(&"  for wizardry (below) are on its PATH.")
+    line(&"")
+    line(&"3. Measure and compare")
+    line(&"- `defintire_measure` scores one candidate out of 100, criterion by criterion, and says what the score rests on:")
+    line(&"  verified (all exact), estimated (a proxy or a judgment is in it), or partial.")
+    line(&"- `defintire_rank` compares candidates two at a time and keeps a rating for each, as in chess: where no absolute")
+    line(&"  number can be trusted, which of two is better usually can.")
+    line(&"")
+    line(&"4. Climb (`defintire_climb`)")
+    line(&"- Agents take turns improving a file; every attempt is measured, and only one that scores strictly higher")
+    line(&"  replaces the best. The score never goes down, and the file is only changed for something better.")
+    line(&"- A climb is as good as its criteria. If the score rises and the thing gets worse, the definition is wrong:")
+    line(&"  fix the definition, not the candidate.")
+    line(&"")
+    line(&"On this machine")
+    line(&"")
+    jacobian_line(input, jacobian, home)
+    line(&"")
+    hillclimb_line(input, hillclimb, home)
+    line(&"")
+    if saved.n == 0 { line(&"Nothing is defined yet.") } else {
+        line(&"Defined so far: ")
+        put_joined(input, saved, &", ")
+    }
+}
+
+// The actions, as the agent reads them in its tool list.
+function describe(input: &Slice<UInt8>, which: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if is(input, which, &"define") {
+        say(&"Keep a definition: what is defined, the question it answers, its objects, axioms, examples, non-examples, the complications (what goes otherwise in reality than on paper, and what happens then) and the criteria that score things against it. Refused, with what is missing, when it is not yet a definition.")
+    } else if is(input, which, &"measure") {
+        say(&"Score a candidate (a file, or text) against a kept definition, out of 100, criterion by criterion. Says whether the score is verified (every criterion exact), estimated or partial.")
+    } else if is(input, which, &"rank") {
+        say(&"Compare candidates two at a time under a kept definition and give each a rating (Elo, from 1000). Decided by the measured scores when every criterion is a command, and by a judge reading both otherwise. Ratings are kept and carry on from earlier comparisons.")
+    } else if is(input, which, &"climb") {
+        say(&"Improve a file against a kept definition: agents make attempts, each is measured, and only an attempt that scores strictly higher is kept. The file is changed only when something better was found; what it was is kept beside the climb.")
+    } else {
+        say(&"The defintire skill: turn anything, mathematical or not, into an explicit definition (objects, axioms, examples, non-examples, what happens when reality goes otherwise), tie numbers to it, and improve things against it. Returns the method and the definitions kept so far. Calling it puts defintire_define, defintire_measure, defintire_rank and defintire_climb in front of you, from the next step.")
+    }
+}
+
+// The little that defintire adds to the standing prompt: a habit of mind, and what is defined,
+// the first eight by name. wizardry lets it in by name and cuts it short; every other plugin
+// reaches the agent by actions. After how many are known: of each its name and the question it
+// answers.
+function mind(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"A habit you keep (from defintire): when what you are asked to make, judge or improve is vague, say what it is before you work on it — the things it speaks of, the condition that must hold of them, and one thing that fails it — and what happens when reality goes otherwise than assumed (the missing, the empty, the late). When something is called better, name the number that would show it. A line or two; `defintire` holds the method.")
+    if n == 0 { return }
+    line(&"Defined already (`defintire` lists them; score against one rather than by feel): ")
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n and i < 8 {
+        let name = field(input, cursor)
+        let answers = field(input, name.stop)
+        if name.ok == false or answers.ok == false { return }
+        if i > 0 { say(&", ") }
+        put(input, name.at, name.stop)
+        cursor = answers.stop
+        i = i + 1
+    }
+    if n > 8 { say(&", more") }
+    say(&".")
+}

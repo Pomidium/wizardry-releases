@@ -1,0 +1,216 @@
+// From what was measured to a score, and what a score rests on.
+
+// How a criterion is measured. Exact: a command computes the very quantity the definition
+// names. Proxy: a command computes something that stands in for it. Judged: a model reads the
+// candidate and gives a number. Anything else is no way of measuring.
+const EXACT: UInt8 = 0
+const PROXY: UInt8 = 1
+const JUDGED: UInt8 = 2
+const UNKNOWN: UInt8 = 3
+
+function kind_of(input: &Slice<UInt8>, word: Field) -> UInt8
+    effects { read(input) }
+{
+    if is(input, word, &"exact") { return EXACT }
+    if is(input, word, &"proxy") { return PROXY }
+    if is(input, word, &"judged") { return JUDGED }
+    UNKNOWN
+}
+
+// How many of the kinds are `kind`, or when `others` is set, are not.
+function kinds(input: &Slice<UInt8>, words: Fields, kind: UInt8, others: Bool) -> UnsignedWord
+    effects { read(input) }
+    ensures result <= words.n
+{
+    let mutable cursor = words.at
+    let mutable found: UnsignedWord = 0
+    let mutable i: UnsignedWord = 0
+    while i < words.n
+        invariant found <= i and i <= words.n
+    {
+        let it = field(input, cursor)
+        if it.ok == false { return found }
+        if (kind_of(input, it) == kind) != others { found = found + 1 }
+        cursor = it.stop
+        i = i + 1
+    }
+    found
+}
+
+// Whether a score may be called verified: something was measured, all of it by exact criteria,
+// and nothing the definition asks for was left unmeasured.
+//
+// Laws: a score is never called verified when a criterion in it is a proxy or a judgment
+// (`soft` counts those), nor when a criterion could not be measured, nor when nothing was.
+function verified(measured: UnsignedWord, soft: UnsignedWord, unmeasured: UnsignedWord) -> Bool
+    ensures (if soft > 0 or unmeasured > 0 or measured == 0 { result == false } else { result == true })
+    terminates
+{
+    measured > 0 and soft == 0 and unmeasured == 0
+}
+
+// What a score rests on.
+function standing(input: &Slice<UInt8>, words: Fields, unmeasured: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    if verified(words.n, kinds(input, words, EXACT, true), unmeasured) { say(&"verified: every criterion is exact"); return }
+    if unmeasured == 0 { say(&"estimated: it rests on a proxy or a judgment"); return }
+    say(&"partial: ")
+    counted(unmeasured, &"criterion", &"criteria")
+    say(&" could not be measured")
+}
+
+// A number and what it counts: 1 criterion, 2 criteria.
+function counted(n: UnsignedWord, one: &Slice<UInt8>, many: &Slice<UInt8>) -> ()
+    effects { read(one), read(many), write_stdout }
+{
+    put_number(n)
+    write_byte(' ')
+    if n == 1 { say(one) } else { say(many) }
+}
+
+// The score: the weighted mean of where the candidate stands, in thousandths; 0 with nothing
+// measured. The marks are the `n` pairs from `at`: how much a criterion weighs, and where the
+// candidate stands on it.
+function score(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> UnsignedWord
+    effects { read(input) }
+{
+    let mutable cursor = at
+    let mutable weighed: UnsignedWord = 0
+    let mutable heft: UnsignedWord = 0
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let weight = field(input, cursor)
+        let stands = field(input, weight.stop)
+        if weight.ok == false or stands.ok == false { return 0 }
+        weighed = weighed + count(input, weight) * count(input, stands)
+        heft = heft + count(input, weight)
+        cursor = stands.stop
+        i = i + 1
+    }
+    if heft == 0 { 0 } else { weighed / heft }
+}
+
+// A score held under a gate. A gate is a criterion that stands for an axiom: something that
+// fails it is not an instance, however well it does elsewhere.
+//
+// Law: the score is never higher than where the candidate stands on the gate.
+function under(score: UnsignedWord, gate: UnsignedWord) -> UnsignedWord
+    ensures result <= gate and result <= score
+    terminates
+{
+    if gate < score { gate } else { score }
+}
+
+// A score held under all its gates.
+function gated(input: &Slice<UInt8>, score: UnsignedWord, gates: Fields) -> UnsignedWord
+    effects { read(input) }
+    ensures result <= score
+{
+    let mutable held = score
+    let mutable cursor = gates.at
+    let mutable i: UnsignedWord = 0
+    while i < gates.n
+        invariant held <= score
+    {
+        let it = field(input, cursor)
+        if it.ok == false { return held }
+        held = under(held, count(input, it))
+        cursor = it.stop
+        i = i + 1
+    }
+    held
+}
+
+// What a judge gave: the first whole number in its reply, taken as out of 100, in thousandths.
+// Said as nothing when the reply holds no number.
+function judged(input: &Slice<UInt8>, reply: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable at = reply.at
+    while at < reply.stop and at < input.len and (input[at] < '0' or input[at] > '9') { at = at + 1 }
+    if at >= reply.stop or at >= input.len { return }
+    // Of that run of digits, the first six.
+    let mutable value: UnsignedWord = 0
+    let mutable digits: UnsignedWord = 0
+    while at < reply.stop and at < input.len and digits < 6 and input[at] >= '0' and input[at] <= '9' {
+        value = value * 10 + UnsignedWord(input[at] - '0')
+        at = at + 1
+        digits = digits + 1
+    }
+    put_number((if value > 100 { 100 } else { value }) * 10)
+}
+
+// Thousandths as they are shown: out of 100, to a tenth.
+function thousandths(n: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    put_number(n / 10)
+    write_byte('.')
+    put_number(n modulo 10)
+}
+
+// A text on one line and cut to `n` characters.
+function put_short(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, n: UnsignedWord) -> ()
+    effects { host_io, read(bytes), write_stdout }
+{
+    if hi <= lo { return }
+    let owner = match allocate<UInt8>(hi - lo) { Success(o) => o, Error(_) => { return } }
+    let line = squash(owner, bytes, lo, hi, false)
+    put_clipped(&line, 0, line.len, n)
+    release_storage(line)
+}
+
+// One criterion in a measurement.
+function row(input: &Slice<UInt8>, name: Field, kind: Field, weight: UnsignedWord, measured: Bool, stands: UnsignedWord, note: Field) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    say(&"  ")
+    put(input, name.at, name.stop)
+    say(&" [")
+    put(input, kind.at, kind.stop)
+    say(&", weight ")
+    put_number(weight)
+    say(&"]: ")
+    if measured {
+        thousandths(stands)
+        say(&"/100")
+    } else { say(&"not measured") }
+    if note.stop > note.at {
+        say(&" (")
+        put_short(input, note.at, note.stop, 200)
+        say(&")")
+    }
+}
+
+// What a measurement says.
+function measured(input: &Slice<UInt8>, name: Field, candidate: Field, score: UnsignedWord, standing: Field, rows: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"\"")
+    put(input, candidate.at, candidate.stop)
+    say(&"\" against \"")
+    put(input, name.at, name.stop)
+    say(&"\": ")
+    thousandths(score)
+    say(&"/100 (")
+    put(input, standing.at, standing.stop)
+    say(&")")
+    if rows.n > 0 {
+        write_byte('\n')
+        put_joined(input, rows, &"\n")
+    }
+}
+
+function no_number(input: &Slice<UInt8>, code: UnsignedWord, said: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if code == 0 { say(&"its command printed no number at the start of its last line") } else {
+        say(&"its command ended with status ")
+        put_number(code)
+    }
+    if said.stop > said.at {
+        say(&": ")
+        put(input, said.at, said.stop)
+    }
+}

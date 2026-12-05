@@ -29,19 +29,22 @@
 // criterion and the rule that only an all-exact score is called verified, ratings from pairwise
 // comparison for what has no trustworthy absolute number, and the laws about all of it.
 //
-// Every decision is made in Bend (defintire.bend, compiled to core.mjs) and the ones that must
-// hold for every input are proven (LAWS.bend, PROOF.bend): a score resting on a proxy or a
-// judgment is never called verified, no reading scores past the best, a comparison only moves
-// points between the two compared, and a climb never goes downhill. This file only does what
-// Bend cannot: it keeps the files, runs the commands, asks the judge and starts the agents.
+// Every decision is made in Truss (truss/, built to bin/<target>/defintire), which checks as it
+// builds what must hold for every input: a score resting on a proxy or a judgment is never
+// called verified, a comparison only moves points between the two compared, and a climb never
+// goes downhill. Two decisions are not: reading the number a verifier printed and placing it
+// between the worst and the best need numbers with a fraction, which Truss does not have, so
+// they are in Bend (reading.bend, compiled to core.mjs), where it is proven that no reading
+// scores past the best. This file only does what neither can: it keeps the files, runs the
+// commands, asks the judge and starts the agents.
 //
 // One exception to "a plugin reaches the agent only through actions", made by the owner: while it
 // is loaded, defintire puts a few lines in the standing prompt, a habit of saying what a thing is
 // before working on it, and the definitions kept. `plugin_unload defintire` takes them out.
 //
 // A definition must say what happens in at least one case that reality brings and paper did not
-// (`complications`), and every complication named must have an outcome: both are laws
-// (paper_only_is_refused, a_complication_needs_an_outcome).
+// (`complications`), and every complication named must have an outcome (`problems` in
+// truss/define.truss).
 //
 // Definitions are kept in ~/.wizardry/defintire/<name>/ (definition.json, definition.md,
 // scores.jsonl, ratings.json, climbs/), so `wizardry export` and `wizardry delete` take them along.
@@ -55,6 +58,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, appendFileSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, delimiter, join, relative, resolve } from 'node:path'
+import { many, program } from '../../truss/ask.mjs'
 import bend from './core.mjs'
 
 export const name = 'defintire'
@@ -62,74 +66,80 @@ export const inject = ['plugins']
 
 export const DEFAULTS = { timeoutMinutes: 30, commandSeconds: 300 }
 
-// ---- the crossing to Bend: arrays in, answers out, no decisions -------------------------------
+// ---- the crossing to Truss, and to Bend for the two readings: values in, answers out, no decisions ----
 
-const list = (items) => items.reduceRight((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' })
-const array = (items) => { const out = []; for (let at = items; at.$ === 'Con'; at = at.tail) out.push(at.head); return out }
+const { runs, said, listed, parted } = program(import.meta.url, 'defintire')
+/** Whether the program answers on this machine. Where it does not, defintire stays out of the way. */
+export { runs }
 const some = (value) => (value.$ === 'Some' ? value.value : undefined)
 const text = (value) => String(value ?? '').trim()
 const whole = (value) => Math.max(0, Math.floor(Number(value) || 0))
-const kinds = (words) => list(words.map((word) => bend.kind_of(word)))
+const bit = (value) => (value ? 1 : 0)
+/** A list of records as it is sent: how many, then the fields of each. */
+const each = (items, fields) => [items.length, items.map(fields)]
+const shown = (c) => (c.gate ? `${c.kind}, gate` : c.kind)
 
 // A definition kept before complications were asked for has none: it reads as an empty list.
-const complications = (def) => list((def.complications ?? []).map((c) => ({ $: 'Complication', what: c.case, outcome: c.outcome })))
+const complications = (def) => each(def.complications ?? [], (c) => [c.case, c.outcome])
 
 export const core = {
-  slug: (name) => bend.slug(name),
+  slug: (name) => said('slug', name),
   /** What is missing from a definition; empty when it is one. */
-  problems: (def) => array(bend.problems(def.name, def.answers, def.objects.length, def.axioms.length, def.examples.length, def.non_examples.length,
-    list(def.criteria.map((c) => ({ $: 'Criterion', name: c.name, kind: c.kind, weight: c.weight, command: c.command, rubric: c.rubric }))),
-    complications(def))),
-  notDefined: (what) => bend.not_defined(list(what)),
+  problems: (def) => parted('problems', def.name, def.answers, def.objects.length, def.axioms.length, def.examples.length, def.non_examples.length,
+    each(def.criteria, (c) => [c.name, c.kind, whole(c.weight), c.command, c.rubric]), complications(def)),
+  notDefined: (what) => said('not_defined', many(what)),
   /** A definition, written out in notation. */
   written(def) {
     const weightOf = (kind) => def.criteria.filter((c) => c.kind === kind).reduce((sum, c) => sum + c.weight, 0)
-    return bend.written(def.name, def.answers,
-      list(def.objects.map((o) => ({ $: 'Object', symbol: o.symbol, sort: o.type, meaning: o.meaning }))), list(def.primitives),
-      list(def.axioms.map((a) => ({ $: 'Axiom', name: a.name, statement: a.statement, stipulated: a.stipulated }))),
-      list(def.examples), list(def.non_examples), complications(def), def.bend,
-      list(def.criteria.map((c) => ({ $: 'Shown', name: c.name, kind: c.gate ? `${c.kind}, gate` : c.kind, weight: c.weight, statement: c.statement,
-        how: c.kind === 'judged' ? c.rubric : c.command, lo: String(c.worst), hi: String(c.best), higher: c.best >= c.worst }))),
-      bend.climbable(weightOf('exact'), weightOf('proxy'), weightOf('judged')))
+    return said('written', def.name, def.answers, each(def.objects, (o) => [o.symbol, o.type, o.meaning]), many(def.primitives),
+      each(def.axioms, (a) => [a.name, a.statement, bit(a.stipulated)]), many(def.examples), many(def.non_examples), complications(def), def.bend,
+      each(def.criteria, (c) => [c.name, shown(c), c.weight, c.statement, c.kind === 'judged' ? c.rubric : c.command, c.worst, c.best, bit(c.best >= c.worst)]),
+      weightOf('exact'), weightOf('proxy'), weightOf('judged'))
   },
-  defined: (name, folder, written) => bend.defined(name, folder, written),
-  noDefinition: (name, known) => bend.no_definition(name, list(known)),
-  /** The number a command printed, if its last line is one. */
+  defined: (name, folder, written) => said('defined', name, folder, written),
+  noDefinition: (name, known) => said('no_definition', name, many(known)),
+  /** The number a command printed, if its last line is one. Bend's: it is a number with a fraction. */
   reading: (out) => some(bend.reading(out)),
-  /** Where a reading stands between worst and best, in thousandths. */
+  /** Where a reading stands between worst and best, in thousandths. Bend's, for the same reason. */
   position: (value, worst, best) => bend.position(Math.fround(value), Math.fround(Math.min(worst, best)), Math.fround(Math.max(worst, best)), best >= worst),
   /** What a judge gave, in thousandths, if it gave a number. */
-  judged: (reply) => some(bend.judged(reply)),
+  judged: (reply) => { const at = said('judged', reply); return at === '' ? undefined : Number(at) },
   /** A score held under its gates: never higher than where the candidate stands on any of them. */
-  gated: (score, gates) => bend.gated(score, list(gates)),
-  score: (marks) => bend.score(list(marks.map(({ weight, at }) => ({ $: 'Mark', weight, at })))),
-  standing: (measuredKinds, unmeasured) => bend.standing(kinds(measuredKinds), unmeasured),
-  verified: (measuredKinds, unmeasured) => bend.verified(kinds(measuredKinds), unmeasured),
-  row: (c, measured, at, note) => bend.row(c.name, c.gate ? `${c.kind}, gate` : c.kind, c.weight, measured, at, note ?? ''),
-  measured: (name, candidate, score, standing, rows) => bend.measured(name, candidate, score, standing, list(rows)),
-  noNumber: (code, said) => bend.no_number(whole(code), said),
-  judgeAsk: (written, c, candidate) => bend.judge_ask(written, c.name, c.statement, c.rubric, bend.shown_to_judge(candidate)),
-  versusAsk: (written, a, b) => bend.versus_ask(written, bend.shown_to_judge(a), bend.shown_to_judge(b)),
-  needsJudge: (words) => bend.needs_judge(kinds(words)),
+  gated: (score, gates) => Number(said('gated', score, many(gates))),
+  score: (marks) => Number(said('score', each(marks, ({ weight, at }) => [weight, at]))),
+  standing: (measuredKinds, unmeasured) => said('standing', many(measuredKinds), unmeasured),
+  verified: (measuredKinds, unmeasured) => said('verified', many(measuredKinds), unmeasured) === '1',
+  row: (c, measured, at, note) => said('row', c.name, shown(c), c.weight, bit(measured), at, note ?? ''),
+  measured: (name, candidate, score, standing, rows) => said('measured', name, candidate, score, standing, many(rows)),
+  noNumber: (code, printed) => said('no_number', whole(code), printed),
+  judgeAsk: (written, c, candidate) => said('judge_ask', written, c.name, c.statement, c.rubric, candidate),
+  versusAsk: (written, a, b) => said('versus_ask', written, a, b),
+  needsJudge: (words) => said('needs_judge', many(words)) === '1',
   /** How a judge's reply, or two scores, decide a comparison: "First", "Second" or "Draw". */
-  verdict: (reply) => bend.verdict(reply).$,
-  byScores: (a, b) => bend.by_scores(a, b).$,
+  verdict: (reply) => said('verdict', reply),
+  byScores: (a, b) => said('by_scores', a, b),
   /** The two ratings after a comparison. */
-  rated(a, b, outcome) {
-    const { first, second } = bend.rated(a, b, { $: outcome })
-    return [first, second]
-  },
-  start: () => bend.start(),
-  ranked: (name, judge, games, rated) => bend.ranked(name, bend.decided_by(judge), games,
-    bend.sorted(list(rated.map(({ name, rating, played }) => ({ $: 'Rated', name, rating, played }))))),
+  rated: (a, b, outcome) => listed('rated', a, b, outcome).map(Number),
+  start: () => Number(said('start')),
+  ranked: (name, judge, games, rated) => said('ranked', name, bit(judge), games, each(rated, ({ name, rating, played }) => [name, rating, played])),
   /** Whether an attempt takes the place of the best so far, and the best score after it. */
-  keeps: (best, attempt) => bend.keeps(best, attempt),
-  kept: (best, attempt) => bend.kept(best, attempt),
-  climbBrief: (written, file, report, hint) => bend.climb_brief(written, file, report, hint ?? ''),
-  attemptLine: (round, n, score, best, how) => bend.attempt_line(round, n, score, best, how ?? ''),
-  climbed: (name, file, from, to, standing, lines, backup) => bend.climbed(name, file, from, to, standing, list(lines), backup),
-  agentArgs: (model, sessionModel, thinking, sessionThinking) => array(bend.agent_args(model ?? '', sessionModel ?? '', thinking ?? '', sessionThinking ?? '')),
-  method: (hillclimb, jacobian, home, saved) => bend.method(hillclimb ?? '', jacobian ?? '', home, list(saved)),
+  keeps: (best, attempt) => said('keeps', best, attempt) === '1',
+  kept: (best, attempt) => Number(said('kept', best, attempt)),
+  climbBrief: (written, file, report, hint) => said('climb_brief', written, file, report, hint ?? ''),
+  attemptLine: (round, n, score, best, how) => said('attempt_line', round, n, score, best, how ?? ''),
+  climbed: (name, file, from, to, standing, lines, backup) => said('climbed', name, file, from, to, standing, many(lines), backup),
+  agentArgs: (model, sessionModel, thinking, sessionThinking) => listed('agent_args', model ?? '', sessionModel ?? '', thinking ?? '', sessionThinking ?? ''),
+  method: (hillclimb, jacobian, home, saved) => said('method', hillclimb ?? '', jacobian ?? '', home, many(saved)),
+  /** What goes in the agent's head: the habit, and the names of what is defined. */
+  mind: (known) => said('mind', each(known, ({ name, answers }) => [name, answers])),
+  /** An action as the agent reads it: '', 'define', 'measure', 'rank' or 'climb'. */
+  describe: (which) => said('describe', which),
+  judgeSystem: () => said('judge_system'),
+  noJudge: () => said('no_judge'),
+  judgeSaidNothing: () => said('judge_said_nothing'),
+  needsTwo: () => said('needs_two'),
+  cannotJudge: () => said('cannot_judge'),
+  noCandidate: (what) => said('no_candidate', what),
 }
 
 // ---- what only Node can do --------------------------------------------------------------------
@@ -180,6 +190,7 @@ const textOf = (content) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter((part) => part?.type === 'text').map((part) => String(part.text ?? '')).join('\n') : '')
 
 export function apply(ctx, config) {
+  if (!runs) return
   const home = join(ctx.plugins.home, 'defintire')
   const cfg = { ...DEFAULTS, ...(config ?? {}) }
   /** Where tools installed for wizardry are linked: jacobian and hillclimb, when they were asked for. */
@@ -209,20 +220,20 @@ export function apply(ctx, config) {
   // and the names of what is defined go into the standing prompt, read again at every turn.
   // wizardry lets this plugin in by name and cuts the text short (core.bend, "The one way in").
   try {
-    ctx.get('pi')?.mind(() => bend.mind(list(known().slice(0, 9).map((slug) => {
+    ctx.get('pi')?.mind(() => core.mind(known().slice(0, 9).map((slug) => {
       try {
         const def = JSON.parse(readFileSync(join(home, slug, 'definition.json'), 'utf8'))
-        return { $: 'Known', name: String(def.name ?? slug), answers: String(def.answers ?? '') }
+        return { name: String(def.name ?? slug), answers: String(def.answers ?? '') }
       } catch {
-        return { $: 'Known', name: slug, answers: '' }
+        return { name: slug, answers: '' }
       }
-    }))))
+    })))
   } catch {}
 
   // ---- the judge -------------------------------------------------------------------------
 
   const judge = (piCtx) => {
-    if (cfg.complete) return (user) => cfg.complete({ system: bend.judge_system(), user })
+    if (cfg.complete) return (user) => cfg.complete({ system: core.judgeSystem(), user })
     const model = piCtx?.model
     const registry = piCtx?.modelRegistry
     try {
@@ -232,7 +243,7 @@ export function apply(ctx, config) {
     }
     return async (user) => {
       const message = await registry.complete(model, {
-        systemPrompt: bend.judge_system(),
+        systemPrompt: core.judgeSystem(),
         messages: [{ role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() }],
       }, { signal: AbortSignal.timeout(120_000) })
       if (message.stopReason === 'error' || message.stopReason === 'aborted') throw new Error(message.errorMessage || `the model stopped: ${message.stopReason}`)
@@ -249,11 +260,11 @@ export function apply(ctx, config) {
     let candidate
     const one = async (c) => {
       if (c.kind === 'judged') {
-        if (!ask) return { note: bend.no_judge() }
+        if (!ask) return { note: core.noJudge() }
         candidate ??= readFileSync(path, 'utf8')
         try {
           const at = core.judged(await ask(core.judgeAsk(written, c, candidate)))
-          return at === undefined ? { note: bend.judge_said_nothing() } : { at }
+          return at === undefined ? { note: core.judgeSaidNothing() } : { at }
         } catch (error) {
           return { note: String(error?.message ?? error) }
         }
@@ -284,7 +295,7 @@ export function apply(ctx, config) {
     const asked = text(given?.candidate)
     const path = asked ? resolve(env.cwd, asked) : ''
     if (path && existsSync(path) && statSync(path).isFile()) return { path, label: relative(env.cwd, path) || asked }
-    if (typeof given?.text !== 'string' || !given.text) throw new Error(bend.no_candidate(asked))
+    if (typeof given?.text !== 'string' || !given.text) throw new Error(core.noCandidate(asked))
     const dir = join(def.folder, 'texts')
     mkdirSync(dir, { recursive: true })
     const label = text(given?.name) || `text-${readdirSync(dir).length + 1}`
@@ -298,7 +309,7 @@ export function apply(ctx, config) {
   ctx.actions.register({
     name: 'defintire',
     title: 'defintire method',
-    description: bend.describe(),
+    description: core.describe(''),
     parameters: { type: 'object', properties: {} },
     execute: () => core.method(found('hillclimb', bin), found('jacobian', bin), ctx.plugins.home, known()),
   })
@@ -308,7 +319,7 @@ export function apply(ctx, config) {
     name: 'defintire_define',
     after: 'defintire',
     title: 'defintire define',
-    description: bend.describe_define(),
+    description: core.describe('define'),
     parameters: {
       type: 'object',
       properties: {
@@ -380,7 +391,7 @@ export function apply(ctx, config) {
     name: 'defintire_measure',
     after: 'defintire',
     title: 'defintire measure',
-    description: bend.describe_measure(),
+    description: core.describe('measure'),
     parameters: {
       type: 'object',
       properties: {
@@ -402,7 +413,7 @@ export function apply(ctx, config) {
     name: 'defintire_rank',
     after: 'defintire',
     title: 'defintire rank',
-    description: bend.describe_rank(),
+    description: core.describe('rank'),
     parameters: {
       type: 'object',
       properties: {
@@ -414,11 +425,11 @@ export function apply(ctx, config) {
     async execute(given, env) {
       const def = kept(given?.definition)
       const candidates = (Array.isArray(given?.candidates) ? given.candidates : []).map((each) => candidateFile(def, { candidate: each }, env))
-      if (candidates.length < 2) return bend.needs_two()
+      if (candidates.length < 2) return core.needsTwo()
       // Whether a judge is needed is decided in Bend: only when a criterion is judged.
       const byJudge = core.needsJudge(def.criteria.map((c) => c.kind))
       const ask = byJudge ? judge(env.pi) : undefined
-      if (byJudge && !ask) return bend.cannot_judge()
+      if (byJudge && !ask) return core.cannotJudge()
       const written = core.written(def)
       const scores = byJudge ? [] : await Promise.all(candidates.map((each) => measure(def, each.path, each.label, env)))
       const texts = byJudge ? candidates.map((each) => readFileSync(each.path, 'utf8')) : []
@@ -448,7 +459,7 @@ export function apply(ctx, config) {
     name: 'defintire_climb',
     after: 'defintire',
     title: 'defintire climb',
-    description: bend.describe_climb(),
+    description: core.describe('climb'),
     parameters: {
       type: 'object',
       properties: {
@@ -463,7 +474,7 @@ export function apply(ctx, config) {
     async execute(given, env) {
       const def = kept(given?.definition)
       const target = resolve(env.cwd, text(given?.file))
-      if (!existsSync(target) || !statSync(target).isFile()) return bend.no_candidate(text(given?.file))
+      if (!existsSync(target) || !statSync(target).isFile()) return core.noCandidate(text(given?.file))
       const file = basename(target)
       const label = relative(env.cwd, target) || file
       const rounds = whole(given?.rounds ?? 3) || 1

@@ -21,7 +21,7 @@ export const many = (items) => [items.length, items]
 
 /**
  * The program of the part `name` whose folder holds the module at `url` (pass `import.meta.url`):
- * `said` asks for a text, `listed` for a list, and `runs` is whether the program is there and
+ * `said` asks for a text, `listed` and `parted` for a list, and `runs` is whether the program is there and
  * answers on this machine. Where it does not, a default stays out of the way.
  */
 export function program(url, name) {
@@ -43,7 +43,9 @@ export function program(url, name) {
     }
     return out
   }
+  /** A list whose items are each ended by a zero byte: what the program says when it cannot count an item before saying it. */
+  const parted = (...fields) => said(...fields).split('\0').slice(0, -1)
   let runs = false
   try { runs = existsSync(file) && said('ready') === name } catch {}
-  return { runs, said, listed }
+  return { runs, said, listed, parted }
 }

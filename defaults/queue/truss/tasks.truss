@@ -119,16 +119,7 @@ function command(input: &Slice<UInt8>, args: Field) -> ()
         let n = number(input, from_n, trim_stop(input, from_n, hi))
         if n <= 4294967295 {
             put_field(&"Drop", 0, 4)
-            // The number as a field: its digits, counted first.
-            let mutable digits: UnsignedWord = 1
-            let mutable left = n / 10
-            while left > 0 {
-                digits = digits + 1
-                left = left / 10
-            }
-            put_number(digits)
-            write_byte('\n')
-            put_number(n)
+            put_count(n)
             return
         }
     }

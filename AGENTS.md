@@ -112,7 +112,7 @@ Read in this order:
 | `src/look.ts` | Header, themes, how calls and results render |
 | `defaults/*.js` | The shipped default plugins; `bend.js` is the example of a skill as an action |
 | `defaults/division/` | The division default, in Truss: `truss/` (`owns.truss` who may write what and which changed files are strays, `cut.truss` whether a cut is made, `laws.truss` the laws a Bend file declares and a path as the cut takes it, `agents.truss` what the agents run on, `said.truss` what is said of a cut and of how the parts ended, `method.truss` the method and what a part is told, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/division`, and `index.js`, which starts the agents |
-| `defaults/defintire/` | The defintire default: `defintire.bend` (what counts as a definition, how a reading becomes a score, when a score is verified, how ratings move, which attempt a climb keeps, and the method), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which runs the commands, asks the judge and starts the agents |
+| `defaults/defintire/` | The defintire default, in Truss: `truss/` (`define.truss` what counts as a definition, `measure.truss` how what was measured becomes a score and when a score is verified, `ratings.truss` how ratings move and which attempt a climb keeps, `written.truss` a definition written out, `said.truss` the method and what the judge and the climbing agents are told, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/defintire`; `reading.bend` (the two decisions that need a fraction: the number a verifier printed and where it stands), its `LAWS.bend`, `PROOF.bend` and compiled `core.mjs`; and `index.js`, which runs the commands, asks the judge and starts the agents |
 | `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
 | `truss/` | What every part written in Truss shares: `wire/wire.truss` (the fields the host sends and the answer) and `wire/text.truss` (trimming, cutting by characters), `ask.mjs` (the host's side: `program`, `many`), `build.sh` (`npm run truss`) and `parts` (the folders it builds). `test/truss.mjs` is what each part's test calls |
 | `defaults/queue/` | The queue default, in Truss: `truss/` (`turns.truss` whether the next task starts now and when the queue is held, `tasks.truss` what a task is, their order and how `/queue` reads, `said.truss` what is said, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/queue`, and `index.js`, which listens to Pi, keeps the list in the session and hands the next task over |
@@ -122,6 +122,9 @@ Read in this order:
 Types for embedding are exported from `src/index.ts`.
 
 ## The Bend core
+
+**This section holds for what is still Bend** (`bend/`, the root `LAWS.bend` and `PROOF.bend`,
+`defaults/defintire/reading.bend`). The defaults built here are in Truss now: see "Truss".
 
 **Bend is the default here: anything in this repo that can be written in Bend is written in Bend**
 (https://bend-lang.com, `bend guide`). That is the owner's standing rule, not a preference. Before
@@ -180,7 +183,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-`defaults/when/`, `defaults/queue/` and `defaults/division/` are done and are the pattern for the rest. Until a part is moved it stays Bend, and
+The four defaults built here (`when`, `queue`, `division`, `defintire`) are done and are the pattern for the rest. `bend/` (the core, look, args, keep) is still Bend: moving it would end wizardry on every machine Truss does not build for, which is the owner's to decide. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/`, built to one program per target in
@@ -205,6 +208,10 @@ the rules above hold for it.
   Truss proves them at every build; there is no separate proof file. What Truss cannot state
   (that nothing is written to standard output when nothing fired) is a test.
   A test names the clauses that are laws, so one cannot be dropped quietly.
+- **Whole numbers only.** Truss has no floating point. A decision that needs a fraction stays
+  in Bend and says so (`defaults/defintire/reading.bend`); do not approximate one.
+- **A list whose items cannot be counted before they are said** (a message put together piece
+  by piece) is answered with a zero byte after each item: `parted` in `truss/ask.mjs`.
 - **Text is bytes.** A character is counted as one whatever its length (a byte below 128 or from
   192 begins one); only ASCII letters are folded. Words of a text are kept lower-cased with a
   zero byte after each (`words.truss`), which is what makes matching a walk with no allocation.
@@ -214,7 +221,10 @@ the rules above hold for it.
   sees a callee only through the callee's own `ensures`: give those the whole answer.
 - **More that bit in a proof clause:** an enum is not compared (`result == V.A` is refused):
   say it with `match result { A => true, B => false }`.
-- **What bit:** a def takes at most eight parameters (put the rest in a record);
+- **What bit:** a def takes at most eight parameters (put the rest in a record); a record
+  of about six records is refused ("invalid or recursive aggregate layout": keep numbers and
+  flags in it instead); a def with many branches in a row runs the checker out of budget (cut
+  it into defs); a caller of a def with `requires` must have established it;
   `from` and `to` are keywords; a def that answers nothing is declared `-> ()`;
   `read_byte` does not build for Linux x86-64, so input is read with `Files.read_input`; an
   owner (`Storage`) must be released on every path, early returns included; `truss lock
@@ -280,19 +290,27 @@ same directory, at the same time. Unlike memory it is built here, in Truss (see 
 
 ### The defintire default
 
-`defaults/defintire/` is built here like division: edit `defintire.bend`, run `npm run core`,
-commit `core.mjs` with it. Its proofs import wizardry's own (`../../PROOF.bend`).
+`defaults/defintire/` is written in Truss (see "Truss"): edit `truss/*.truss`, run `npm run
+truss`, commit `bin/` with it. Two decisions stay in Bend, `reading` and `position` in
+`reading.bend`: a verifier prints numbers with a fraction and Truss has whole numbers only, so
+they were left rather than approximated (`npm run core` compiles them to `core.mjs`).
+
+- Of the twelve laws it had in Bend: `position_in_range` is still proven in Bend; eight are
+  clauses Truss proves (`verified`, `under`, `moved` and `rated`, `favored`, `kept`, `keeps`,
+  `problems`); three are tests (`one_soft_criterion_spoils`, `kinds_by_word`,
+  `a_complication_needs_an_outcome`), being about what stands in a list read from the input.
+  `a_gate_caps_the_score` is proven for one gate (`under`) and tested for many.
 
 - **It is in the agent's head, a little, by the owner's exception.** `ctx.pi.mind(() => text)`
   (`src/pi.ts`) puts a plugin's text after the base prompt and before what the agent wrote with
   `become`, read again every turn and gone on unload. Who may use it is `minds()` in
   `bend/core.bend`, which names defintire alone; from any other plugin the call adds nothing
   (`only_named_plugins_think`), and the text is cut to 1200 characters. What defintire says is
-  `mind` in `defintire.bend`. Adding a name to `minds()` is the owner's decision, never an
+  `mind` in `truss/said.truss`. Adding a name to `minds()` is the owner's decision, never an
   agent's: do not do it to make a plugin work.
 - **A definition must leave the paper**: `complications` (a case reality brings, and what happens
-  then) is required, and one without an outcome is refused (`paper_only_is_refused`,
-  `a_complication_needs_an_outcome`). A definition kept before that reads as having none.
+  then) is required, and one without an outcome is refused (`problems` in
+  `truss/define.truss`). A definition kept before that reads as having none.
 - A definition is a folder, `$WIZARDRY_HOME/defintire/<slug>/`: `definition.json` (what the
   actions read), `definition.md` (the same, written out), `scores.jsonl`, `ratings.json`,
   `climbs/`. Being a folder of the home, it is exported as it is and deleted with `all`.

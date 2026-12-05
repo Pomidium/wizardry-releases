@@ -1,0 +1,193 @@
+// defintire's decisions.
+//
+// A definition says, in mathematical form, what a thing is: the objects it speaks of, the axioms
+// that hold of them, and what does and does not fall under it. Criteria tie numbers to it, so that
+// anything said to fall under the definition can be scored by how well it does what the definition
+// says, and whatever can be scored can be improved one step at a time. What counts as a definition,
+// when a score may be called verified, how ratings move after a comparison and which attempt a
+// climb keeps are decided here. Reading the number a verifier printed and placing it between the
+// worst and the best is not: that needs numbers with a fraction, and is ../reading.bend.
+//
+// The host (../index.js) asks one thing per run and then runs the verifiers, the judge and the
+// agents; wire/wire.truss says how.
+
+// The most a rating is taken to be: far past any that comparisons reach.
+const MOST: UnsignedWord = 1000000000000
+
+// What is asked with no more than a few texts, numbers and yes or no: up to five fields.
+function simple(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field, d: Field) -> Bool
+    effects { read(input), write_stdout }
+{
+    if is(input, op, &"slug") { slug(input, a); return true }
+    if is(input, op, &"defined") { defined(input, a, b, c); return true }
+    if is(input, op, &"judged") { judged(input, a); return true }
+    if is(input, op, &"no_number") { no_number(input, count(input, a), b); return true }
+    if is(input, op, &"versus_ask") { versus_ask(input, a, b, c); return true }
+    if is(input, op, &"verdict") { put_outcome(verdict(input, a)); return true }
+    if is(input, op, &"by_scores") { put_outcome(by_scores(count(input, a), count(input, b))); return true }
+    if is(input, op, &"rated") {
+        let first = count(input, a)
+        let second = count(input, b)
+        if first > MOST or second > MOST { return false }
+        let after = rated(first, second, outcome_of(input, c))
+        put_count(after.first)
+        put_count(after.second)
+        return true
+    }
+    if is(input, op, &"keeps") { put_bool(keeps(count(input, a), count(input, b))); return true }
+    if is(input, op, &"kept") { put_number(kept(count(input, a), count(input, b))); return true }
+    if is(input, op, &"climb_brief") { climb_brief(input, a, b, c, d); return true }
+    if is(input, op, &"agent_args") { agent_args(input, a, b, c, d); return true }
+    if is(input, op, &"describe") { describe(input, a); return true }
+    if is(input, op, &"no_candidate") {
+        say(&"There is nothing to score: \"")
+        put(input, a.at, a.stop)
+        say(&"\" is not a file here, and no text was given.")
+        return true
+    }
+    false
+}
+
+// What is asked with nothing: a text that is always the same.
+function fixed(input: &Slice<UInt8>, op: Field) -> Bool
+    effects { read(input), write_stdout }
+{
+    if is(input, op, &"ready") { say(&"defintire"); return true }
+    if is(input, op, &"start") { say(&"1000"); return true }
+    if is(input, op, &"judge_system") { judge_system(); return true }
+    if is(input, op, &"no_judge") { say(&"no model is signed in to judge with"); return true }
+    if is(input, op, &"judge_said_nothing") { say(&"the judge gave no number"); return true }
+    if is(input, op, &"needs_two") { say(&"A ranking needs at least two candidates."); return true }
+    if is(input, op, &"cannot_judge") {
+        say(&"This definition has judged criteria, so a comparison needs a judge, and no model is signed in to judge with. Nothing was compared.")
+        return true
+    }
+    false
+}
+
+// The field at `at`, or an empty one where the input has ended: what is asked says how many it reads.
+function maybe(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let it = field(input, at)
+    if it.ok { it } else { Field { ok: true, at: at, stop: at } }
+}
+
+// What is asked that begins with a list.
+function of_list(input: &Slice<UInt8>, op: Field, first: Fields) -> Bool
+    effects { read(input), write_stdout }
+{
+    if is(input, op, &"not_defined") { not_defined(input, first); return true }
+    if is(input, op, &"needs_judge") { put_bool(kinds(input, first, JUDGED, false) > 0); return true }
+    let after = maybe(input, first.stop)
+    if is(input, op, &"standing") { standing(input, first, count(input, after)); return true }
+    if is(input, op, &"verified") {
+        put_bool(verified(first.n, kinds(input, first, EXACT, true), count(input, after)))
+        return true
+    }
+    false
+}
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if fixed(input, op) { return 0 }
+    let a = maybe(input, op.stop)
+    let b = maybe(input, a.stop)
+    let c = maybe(input, b.stop)
+    let d = maybe(input, c.stop)
+    if simple(input, op, a, b, c, d) { return 0 }
+    if is(input, op, &"written") { written(input, a, b); return 0 }
+    if is(input, op, &"problems") {
+        // Its name, the question, how many objects, axioms, examples and non-examples; the criteria; the complications.
+        let examples = field(input, d.stop)
+        let non_examples = field(input, examples.stop)
+        let criteria_n = field(input, non_examples.stop)
+        if examples.ok == false or non_examples.ok == false or criteria_n.ok == false { return 64 }
+        let mutable cursor = criteria_n.stop
+        let mutable i: UnsignedWord = 0
+        while i < count(input, criteria_n) {
+            let it = criterion(input, cursor)
+            if it.ok == false { return 64 }
+            cursor = it.stop
+            i = i + 1
+        }
+        let complications_n = field(input, cursor)
+        if complications_n.ok == false { return 64 }
+        let outline = Outline {
+            name: a, answers: b, objects: count(input, c), axioms: count(input, d),
+            examples: count(input, examples), non_examples: count(input, non_examples),
+        }
+        problems(input, outline, criteria_n.stop, count(input, criteria_n), complications_n.stop, count(input, complications_n));
+        return 0
+    }
+    if is(input, op, &"no_definition") {
+        let known = fields(input, a.stop)
+        if known.ok == false { return 64 }
+        no_definition(input, a, known)
+        return 0
+    }
+    if is(input, op, &"score") { put_number(score(input, a.stop, count(input, a))); return 0 }
+    if is(input, op, &"gated") {
+        let gates = fields(input, a.stop)
+        if gates.ok == false { return 64 }
+        put_number(gated(input, count(input, a), gates))
+        return 0
+    }
+    if is(input, op, &"row") {
+        // Its name, its kind, its weight, whether it was measured, where it stands, a note.
+        let stands = field(input, d.stop)
+        let note = field(input, stands.stop)
+        if stands.ok == false or note.ok == false { return 64 }
+        row(input, a, b, count(input, c), yes(input, d), count(input, stands), note)
+        return 0
+    }
+    if is(input, op, &"measured") {
+        let rows = fields(input, d.stop)
+        if rows.ok == false { return 64 }
+        measured(input, a, b, count(input, c), d, rows)
+        return 0
+    }
+    if is(input, op, &"judge_ask") {
+        let candidate = field(input, d.stop)
+        if candidate.ok == false { return 64 }
+        judge_ask(input, a, b, c, d, candidate)
+        return 0
+    }
+    if is(input, op, &"ranked") { ranked(input, a, yes(input, b), count(input, c), d.stop, count(input, d)); return 0 }
+    if is(input, op, &"attempt_line") {
+        let how = field(input, d.stop)
+        if how.ok == false { return 64 }
+        attempt_line(input, count(input, a), count(input, b), count(input, c), count(input, d), how)
+        return 0
+    }
+    if is(input, op, &"climbed") {
+        // Its definition, the file, the score it began and ended with, what that rests on, a line per attempt, the backup.
+        let standing = field(input, d.stop)
+        let lines = fields(input, standing.stop)
+        let backup = field(input, lines.stop)
+        if standing.ok == false or lines.ok == false or backup.ok == false { return 64 }
+        climbed(input, Climb { name: a, file: b, began: count(input, c), ended: count(input, d), standing: standing }, lines, backup)
+        return 0
+    }
+    if is(input, op, &"method") {
+        let saved = fields(input, c.stop)
+        if saved.ok == false { return 64 }
+        method(input, a, b, c, saved)
+        return 0
+    }
+    if is(input, op, &"mind") { mind(input, a.stop, count(input, a)); return 0 }
+    let first = fields(input, op.stop)
+    if first.ok and of_list(input, op, first) { return 0 }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}

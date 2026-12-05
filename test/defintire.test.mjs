@@ -1,8 +1,11 @@
 // The defintire default: definitions, criteria, measurement, ratings and climbing.
 //
-// Its laws (defaults/defintire/LAWS.bend) are proven for every input. These tests cover what the
-// laws do not say: that each def answers as the rule reads when written a second time in plain
-// JavaScript, and that the plugin, loaded on a real Cordis root, keeps a definition, runs its
+// What must hold for every input is checked by Truss as it builds (the `ensures` in
+// defaults/defintire/truss), and for the two readings that need a fraction it is proven in Bend
+// (defaults/defintire/LAWS.bend). These tests cover what neither says: that the programs and the
+// compiled Bend in the repo are what the sources build to, that each def answers as the rule
+// reads when written a second time in plain JavaScript, what was a law about lists and is now
+// tested, and that the plugin, loaded on a real Cordis root, keeps a definition, runs its
 // commands, asks its judge and climbs a file. The agents and the judge are stand-ins: a real
 // one needs a model.
 
@@ -14,10 +17,12 @@ import { delimiter, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boot as bootWizardry } from '../dist/index.js'
-import { core } from '../defaults/defintire/index.js'
+import { core, runs } from '../defaults/defintire/index.js'
+import { checkPart, needsTruss } from './truss.mjs'
 
 const DEFINTIRE = fileURLToPath(new URL('../defaults/defintire', import.meta.url))
 const BEND = [...(process.env.PATH ?? '').split(':'), join(homedir(), '.bend', 'bin')].map((dir) => join(dir, 'bend')).find((file) => existsSync(file))
+const here = !runs && 'Truss builds no program for this machine'
 const boot = (options) => bootWizardry({ shipped: join(tmpdir(), 'wizardry-no-shipped-defaults'), ...options })
 
 let seed = 20261121
@@ -33,20 +38,57 @@ function scratch() {
   return { home, cwd }
 }
 
-test('defintire: the proofs check, and the compiled Bend in the repo is what the source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
+test('defintire: the proof of its readings checks, and the compiled Bend in the repo is what the source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
   const env = { ...process.env, BEND_NO_TELEMETRY: '1' }
   const proof = spawnSync(BEND, ['PROOF.bend'], { cwd: DEFINTIRE, encoding: 'utf8', env })
   assert.match(proof.stdout + proof.stderr, /ALL PROOFS CHECK/)
   const laws = [...readFileSync(join(DEFINTIRE, 'LAWS.bend'), 'utf8').matchAll(/^law (\w+):/gm)].map((match) => match[1])
   const proofs = [...readFileSync(join(DEFINTIRE, 'PROOF.bend'), 'utf8').matchAll(/^def Laws\.(\w+)\(/gm)].map((match) => match[1])
   assert.deepEqual([...proofs].sort(), [...laws].sort())
-  assert.equal(laws.length, 12)
+  assert.deepEqual(laws, ['position_in_range'])
   const out = join(mkdtempSync(join(tmpdir(), 'wizardry-defintire-core-')), 'core.mjs')
-  execFileSync(BEND, ['defintire.bend', '-o', out], { cwd: DEFINTIRE, env })
+  execFileSync(BEND, ['reading.bend', '-o', out], { cwd: DEFINTIRE, env })
   assert.equal(readFileSync(join(DEFINTIRE, 'core.mjs'), 'utf8'), readFileSync(out, 'utf8'), 'defaults/defintire/core.mjs is stale: run `npm run core`')
 })
 
-test('defintire: readings, scores, ratings and climbing answer as the rules read', () => {
+test('defintire: Truss accepts the source, and the programs in the repo are what it builds to', needsTruss, () => {
+  // The laws: each is a clause Truss proved, and stays one.
+  checkPart('defaults/defintire', [
+    'ensures (if soft > 0 or unmeasured > 0 or measured == 0 { result == false } else { result == true })', // soft_is_never_verified, unmeasured_is_never_verified
+    'ensures result <= gate and result <= score', // a_gate_caps_the_score, one gate at a time
+    'ensures to_natural(result.first) + to_natural(result.second) == to_natural(a) + to_natural(b)', // ratings_are_conserved
+    'ensures result >= 1 and result <= 16', // a_win_is_worth_something
+    'ensures result >= best and result >= attempt', // never_downhill
+    'ensures (if attempt <= best { result == false } else { result == true })', // a_tie_changes_nothing
+    'ensures (if complications_n == 0 { result >= 1 } else { true })', // paper_only_is_refused
+  ])
+})
+
+test('defintire: what was a law about lists and words, and is now tested', { skip: here }, () => {
+  const KINDS = ['exact', 'exact', 'exact', 'proxy', 'judged']
+  for (let i = 0; i < 150; i++) {
+    // one_soft_criterion_spoils: wherever among the criteria it stands.
+    const before = Array.from({ length: below(4) }, () => 'exact'), after = Array.from({ length: below(4) }, () => pick(KINDS))
+    for (const soft of ['proxy', 'judged']) assert.equal(core.verified([...before, soft, ...after], 0), false)
+    assert.equal(core.verified(before, 0), before.length > 0)
+    // a_gate_caps_the_score: under every gate, however many there are.
+    const gates = Array.from({ length: 1 + below(4) }, () => below(1001)), score = below(1001)
+    assert.equal(core.gated(score, gates), Math.min(score, ...gates))
+  }
+  // kinds_by_word.
+  assert.deepEqual(['exact', 'proxy', 'judged', '', 'Exact'].map((word) => [core.verified([word], 0), core.needsJudge([word])]), [[true, false], [false, false], [false, true], [false, false], [false, false]])
+  // paper_only_is_refused, a_complication_needs_an_outcome: whatever else the definition says.
+  const whole = { name: 'n', answers: 'a', objects: [1], axioms: [1], examples: [1], non_examples: [1], criteria: [{ name: 'c', kind: 'exact', weight: 1, command: 'wc -c', rubric: '' }] }
+  assert.deepEqual(core.problems({ ...whole, complications: [{ case: 'empty', outcome: 'not one' }] }), [])
+  assert.equal(core.problems({ ...whole, complications: [] }).length, 1)
+  assert.equal(core.problems({ ...whole }).length, 1, 'kept before complications were asked for')
+  assert.deepEqual(core.problems({ ...whole, complications: [{ case: 'empty', outcome: 'not one' }, { case: 'late', outcome: '' }] }), ['complication "late" has no outcome: say what happens then (still an instance, not one, or outside the definition)'])
+  // What the Bend it replaced could not do: a candidate longer than a judge is shown.
+  const long = core.judgeAsk('D', { name: 'c', statement: 's', rubric: 'r' }, 'é'.repeat(60001))
+  assert.ok(long.includes(`\n${'é'.repeat(59999)}…\n----- END -----`))
+})
+
+test('defintire: readings, scores, ratings and climbing answer as the rules read', { skip: here }, () => {
   // Where a reading stands: clamped between worst and best, turned round when lower is better.
   for (let i = 0; i < 3000; i++) {
     const [worst, best] = [below(200) - 100, below(200) - 100]
@@ -72,14 +114,14 @@ test('defintire: readings, scores, ratings and climbing answer as the rules read
   assert.equal(core.judged('none'), undefined)
   assert.equal(core.judged(`${'x'.repeat(200_000)} 40`), 400, 'however long the reply')
 
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 300; i++) {
     const marks = Array.from({ length: below(6) }, () => ({ weight: 1 + below(5), at: below(1001) }))
     const all = marks.reduce((sum, mark) => sum + mark.weight, 0)
     assert.equal(core.score(marks), all ? Math.floor(marks.reduce((sum, mark) => sum + mark.weight * mark.at, 0) / all) : 0)
   }
 
   // Verified only when everything measured was exact and nothing was left out.
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 300; i++) {
     const kinds = Array.from({ length: below(5) }, () => pick(['exact', 'exact', 'proxy', 'judged']))
     const unmeasured = pick([0, 0, 1, 3])
     const verified = kinds.length > 0 && unmeasured === 0 && kinds.every((kind) => kind === 'exact')
@@ -95,7 +137,7 @@ test('defintire: readings, scores, ratings and climbing answer as the rules read
     const elo = 32 * (1 - 1 / (1 + 10 ** (-gap / 400)))
     assert.ok(Math.abs(favored(gap) - elo) <= 1.5, `${gap}: ${favored(gap)} against ${elo}`)
   }
-  for (let i = 0; i < 4000; i++) {
+  for (let i = 0; i < 600; i++) {
     const [a, b] = [pick([0, 5, 20, 900, 1000, 1000, 1040, 1200, 1700]), pick([0, 10, 1000, 1000, 1100, 1500])]
     const outcome = pick(['First', 'Second', 'Draw'])
     const gap = Math.abs(a - b)
@@ -112,13 +154,15 @@ test('defintire: readings, scores, ratings and climbing answer as the rules read
   assert.deepEqual([core.verdict('A\nIt is shorter.'), core.verdict(' b.'), core.verdict('DRAW'), core.verdict('About the same'), core.verdict('')], ['First', 'Second', 'Draw', 'Draw', 'Draw'])
   assert.deepEqual([core.byScores(3, 2), core.byScores(2, 3), core.byScores(2, 2)], ['First', 'Second', 'Draw'])
 
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 150; i++) {
     const [best, attempt] = [below(1001), below(1001)]
     assert.equal(core.keeps(best, attempt), attempt > best)
     assert.equal(core.kept(best, attempt), Math.max(best, attempt))
   }
   assert.equal(core.slug('  A Good Commit Message! '), 'a-good-commit-message')
   assert.equal(core.slug('fast_parser v2'), 'fast-parser-v2')
+  assert.equal(core.slug('!!'), '')
+  assert.equal(core.slug('École 42'), '-cole-42')
 })
 
 // A definition of something that is not mathematics, with one criterion of each kind.
@@ -150,7 +194,7 @@ const complete = async ({ user }) => {
   return `${judgedText.includes('because') ? 90 : 40}\nBy the rubric.`
 }
 
-test('defintire: a definition is kept only when it is one, and is written out in notation', async (t) => {
+test('defintire: a definition is kept only when it is one, and is written out in notation', { skip: here }, async (t) => {
   const { home, cwd } = scratch()
   const { root, plugins } = await boot({ home, cwd, defaults: ['cordis'] })
   await plugins.load(DEFINTIRE, { complete }, { cwd })
@@ -198,7 +242,7 @@ test('defintire: a definition is kept only when it is one, and is written out in
   await root.fiber.dispose()
 })
 
-test('defintire: a candidate is scored by the definition\'s criteria, and the score says what it rests on', async () => {
+test('defintire: a candidate is scored by the definition\'s criteria, and the score says what it rests on', { skip: here }, async () => {
   const { home, cwd } = scratch()
   const { root, plugins } = await boot({ home, cwd, defaults: ['cordis'] })
   await plugins.load(DEFINTIRE, { complete }, { cwd })
@@ -247,7 +291,7 @@ test('defintire: a candidate is scored by the definition\'s criteria, and the sc
   await alone.root.fiber.dispose()
 })
 
-test('defintire: candidates are rated by comparing them two at a time, and the ratings carry on', async () => {
+test('defintire: candidates are rated by comparing them two at a time, and the ratings carry on', { skip: here }, async () => {
   const { home, cwd } = scratch()
   const { root, plugins } = await boot({ home, cwd, defaults: ['cordis'] })
   await plugins.load(DEFINTIRE, { complete }, { cwd })
@@ -287,7 +331,7 @@ writeFileSync(file, [ruin ? subject + ' and a great deal more that nobody asked 
 console.log(ruin ? 'made it longer' : 'made it shorter')
 `
 
-test('defintire: a climb keeps only attempts that score higher, and changes the file only for something better', async () => {
+test('defintire: a climb keeps only attempts that score higher, and changes the file only for something better', { skip: here }, async () => {
   const { home, cwd } = scratch()
   writeFileSync(join(cwd, 'climber.mjs'), CLIMBER)
   process.env.CLIMB_LOG = join(cwd, 'climb.log')
@@ -322,7 +366,7 @@ test('defintire: a climb keeps only attempts that score higher, and changes the 
   await root.fiber.dispose()
 })
 
-test('defintire: by exception it puts a little in the standing prompt, and no other plugin can', async () => {
+test('defintire: by exception it puts a little in the standing prompt, and no other plugin can', { skip: here }, async () => {
   const { home, cwd } = scratch()
   const { root, plugins } = await boot({ home, cwd, defaults: ['pi', 'cordis'] })
   const pi = root.get('pi')

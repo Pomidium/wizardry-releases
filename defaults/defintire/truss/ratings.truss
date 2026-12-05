@@ -1,0 +1,188 @@
+// Ratings: one number per candidate, moved by comparisons. And climbing: which attempt is kept.
+
+// What the higher rated of two gains by winning, by how far ahead it was: the Elo expectation
+// with K = 32, as a table. Level, a win is worth 16; far ahead, a win was expected and is worth 1.
+//
+// Law: a win is always worth something to the one ahead, and never more than half of what is
+// at stake.
+function favored(ahead: UnsignedWord) -> UnsignedWord
+    ensures result >= 1 and result <= 16
+    terminates
+{
+    if ahead < 25 { return 16 }
+    if ahead < 75 { return 14 }
+    if ahead < 125 { return 12 }
+    if ahead < 175 { return 10 }
+    if ahead < 250 { return 8 }
+    if ahead < 350 { return 5 }
+    if ahead < 500 { return 3 }
+    1
+}
+
+record Ratings {
+    first: UnsignedWord,
+    second: UnsignedWord,
+}
+
+const FIRST: UInt8 = 0
+const SECOND: UInt8 = 1
+const DRAW: UInt8 = 2
+
+// `points` move from one to the other, or as many as the one they are taken from has.
+//
+// Law: a comparison only moves points between the two compared. Whoever gains, the two ratings
+// add up to what they did.
+function moved(a: UnsignedWord, b: UnsignedWord, points: UnsignedWord, to_first: Bool) -> Ratings
+    requires a <= 1000000000000 and b <= 1000000000000 and points <= 32
+    ensures to_natural(result.first) + to_natural(result.second) == to_natural(a) + to_natural(b)
+    terminates
+{
+    if to_first {
+        let given = if points < b { points } else { b }
+        Ratings { first: a + given, second: b - given }
+    } else {
+        let given = if points < a { points } else { a }
+        Ratings { first: a - given, second: b + given }
+    }
+}
+
+// The ratings after a comparison. A win by the one ahead moves few points, a win by the one
+// behind many, and a draw moves some toward the one behind.
+function rated(a: UnsignedWord, b: UnsignedWord, outcome: UInt8) -> Ratings
+    requires a <= 1000000000000 and b <= 1000000000000
+    ensures to_natural(result.first) + to_natural(result.second) == to_natural(a) + to_natural(b)
+    terminates
+{
+    let ahead = a >= b
+    let win = favored(if ahead { a - b } else { b - a })
+    if outcome == FIRST { return moved(a, b, if ahead { win } else { 32 - win }, true) }
+    if outcome == SECOND { return moved(a, b, if ahead { 32 - win } else { win }, false) }
+    moved(a, b, 16 - win, ahead == false)
+}
+
+function upper(byte: UInt8) -> UInt8
+    terminates
+{
+    if byte >= 'a' and byte <= 'z' { byte - 32 } else { byte }
+}
+
+// What a judge decided between A and B: the first word of its reply; anything else is a draw.
+function verdict(input: &Slice<UInt8>, reply: Field) -> UInt8
+    effects { read(input) }
+{
+    let lo = trim_start(input, reply.at, reply.stop)
+    let hi = trim_stop(input, lo, reply.stop)
+    if lo >= hi or lo >= input.len { return DRAW }
+    let first = upper(input[lo])
+    if first == 'B' { return SECOND }
+    if first != 'A' { return DRAW }
+    if lo + 1 < hi and lo + 1 < input.len and upper(input[lo + 1]) == 'B' { DRAW } else { FIRST }
+}
+
+// The outcome when both were measured: the higher score wins.
+function by_scores(a: UnsignedWord, b: UnsignedWord) -> UInt8
+    terminates
+{
+    if a > b { FIRST } else if a < b { SECOND } else { DRAW }
+}
+
+function put_outcome(outcome: UInt8) -> ()
+    effects { write_stdout }
+{
+    if outcome == FIRST { say(&"First") } else if outcome == SECOND { say(&"Second") } else { say(&"Draw") }
+}
+
+function outcome_of(input: &Slice<UInt8>, word: Field) -> UInt8
+    effects { read(input) }
+{
+    if is(input, word, &"First") { FIRST } else if is(input, word, &"Second") { SECOND } else { DRAW }
+}
+
+// Whether an attempt takes the place of the best so far: only when it scores strictly higher.
+//
+// Law: an attempt that only equals the best does not replace it.
+function keeps(best: UnsignedWord, attempt: UnsignedWord) -> Bool
+    ensures (if attempt <= best { result == false } else { result == true })
+    terminates
+{
+    best < attempt
+}
+
+// The best score after an attempt. Law: a climb never goes downhill.
+function kept(best: UnsignedWord, attempt: UnsignedWord) -> UnsignedWord
+    ensures result >= best and result >= attempt
+    terminates
+{
+    if attempt > best { attempt } else { best }
+}
+
+// A candidate and its rating, as it stands in the input: its name, its rating, how many
+// comparisons it was in.
+record Rated {
+    ok: Bool,
+    name: Field,
+    rating: UnsignedWord,
+    played: UnsignedWord,
+    stop: UnsignedWord,
+}
+
+function rated_at(input: &Slice<UInt8>, at: UnsignedWord) -> Rated
+    effects { read(input) }
+{
+    let name = field(input, at)
+    let rating = field(input, name.stop)
+    let played = field(input, rating.stop)
+    Rated { ok: name.ok and rating.ok and played.ok, name: name, rating: count(input, rating), played: count(input, played), stop: played.stop }
+}
+
+// What a ranking says: the `n` candidates from `at`, highest rating first and among equals the
+// one that came first, each with its rating.
+function ranked(input: &Slice<UInt8>, name: Field, judge: Bool, games: UnsignedWord, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Ratings under \"")
+    put(input, name.at, name.stop)
+    say(&"\" after ")
+    counted(games, &"comparison", &"comparisons")
+    say(&", each decided by ")
+    if judge { say(&"a judge reading both against the definition") } else { say(&"the measured scores") }
+    say(&":\n")
+    // Each place in turn: the best of those that stand after the one placed before.
+    let mutable last_rating: UnsignedWord = 0
+    let mutable last_index: UnsignedWord = 0
+    let mutable place: UnsignedWord = 0
+    while place < n {
+        let mutable best_at: UnsignedWord = 0
+        let mutable best_index = n
+        let mutable best_rating: UnsignedWord = 0
+        let mutable cursor = at
+        let mutable i: UnsignedWord = 0
+        while i < n {
+            let it = rated_at(input, cursor)
+            if it.ok == false { return }
+            let after = place == 0 or it.rating < last_rating or (it.rating == last_rating and i > last_index)
+            if after and (best_index == n or it.rating > best_rating) {
+                best_at = cursor
+                best_index = i
+                best_rating = it.rating
+            }
+            cursor = it.stop
+            i = i + 1
+        }
+        if best_index == n { return }
+        let it = rated_at(input, best_at)
+        say(&"  ")
+        put_number(place + 1)
+        say(&". ")
+        put(input, it.name.at, it.name.stop)
+        say(&": ")
+        put_number(it.rating)
+        say(&" (")
+        counted(it.played, &"comparison", &"comparisons")
+        say(&")\n")
+        last_rating = best_rating
+        last_index = best_index
+        place = place + 1
+    }
+    say(&"Every candidate starts at 1000. Points only move between the two compared, so the ratings say who does better, not by how much on any scale.")
+}

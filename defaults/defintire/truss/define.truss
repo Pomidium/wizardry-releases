@@ -1,0 +1,235 @@
+// What counts as a definition. A definition names what it defines and the question it answers,
+// speaks of at least one object, states at least one axiom, shows something that falls under it
+// and something that does not (a definition that excludes nothing defines nothing), ties at
+// least one number to itself, and says what happens in at least one case that reality brings
+// and paper did not.
+//
+// What is missing is said as a list, each item ended by a zero byte.
+
+// One thing that is missing: `text` was said, and it ends here.
+function end() -> UnsignedWord
+    effects { write_stdout }
+    ensures result == 1
+{
+    write_byte(0)
+    1
+}
+
+function missing(text: &Slice<UInt8>) -> UnsignedWord
+    effects { read(text), write_stdout }
+    ensures result == 1
+{
+    say(text)
+    end()
+}
+
+// On paper and in reality. A definition says what holds of a thing. On paper that is under what
+// the definer assumed; in reality the thing meets cases nobody assumed: a file that is not
+// there, a number that is zero, a week that has a holiday in it. A complication is one such
+// case, and its outcome is what the definition says happens then. A definition that names none
+// has only been thought about under its own assumptions.
+//
+// Answers how many things are missing. Law: with no complication named, something is.
+function reality_problems(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> UnsignedWord
+    effects { read(input), write_stdout }
+    ensures (if n == 0 { result == 1 } else { true })
+{
+    if n == 0 {
+        return missing(&"name at least one complication: something that goes otherwise in reality than on paper, and what happens then. A definition with none holds only on paper")
+    }
+    let mutable cursor = at
+    let mutable found: UnsignedWord = 0
+    let mutable i: UnsignedWord = 0
+    while i < n
+        invariant found <= i + i and i <= n
+    {
+        let what = field(input, cursor)
+        let outcome = field(input, what.stop)
+        if what.ok == false or outcome.ok == false { return found }
+        // The outcome is asked for first: a complication that is only named is a worry, not an answer.
+        if outcome.stop <= outcome.at {
+            say(&"complication \"")
+            put(input, what.at, what.stop)
+            say(&"\" has no outcome: say what happens then (still an instance, not one, or outside the definition)")
+            found = found + end()
+        }
+        if what.stop <= what.at { found = found + missing(&"a complication does not say what goes otherwise") }
+        cursor = outcome.stop
+        i = i + 1
+    }
+    found
+}
+
+// One thing a number is tied to, as it stands in the input: its name, how it is measured, how
+// much it weighs, the command that measures it (exact and proxy) and the rubric a judge reads
+// (judged); of the last two, whether there is one.
+record Criterion {
+    ok: Bool,
+    name: Field,
+    kind: Field,
+    weight: UnsignedWord,
+    command: Bool,
+    rubric: Bool,
+    stop: UnsignedWord,
+}
+
+function criterion(input: &Slice<UInt8>, at: UnsignedWord) -> Criterion
+    effects { read(input) }
+{
+    let name = field(input, at)
+    let kind = field(input, name.stop)
+    let weight = field(input, kind.stop)
+    let command = field(input, weight.stop)
+    let rubric = field(input, command.stop)
+    Criterion {
+        ok: name.ok and kind.ok and weight.ok and command.ok and rubric.ok, name: name, kind: kind, weight: count(input, weight),
+        command: command.stop > command.at, rubric: rubric.stop > rubric.at, stop: rubric.stop,
+    }
+}
+
+function named(input: &Slice<UInt8>, name: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"criterion \"")
+    put(input, name.at, name.stop)
+    say(&"\" ")
+}
+
+function criterion_problems(input: &Slice<UInt8>, c: Criterion) -> ()
+    effects { read(input), write_stdout }
+{
+    let kind = kind_of(input, c.kind)
+    if c.name.stop <= c.name.at { missing(&"a criterion has no name"); }
+    if kind == UNKNOWN {
+        named(input, c.name)
+        say(&"is \"")
+        put(input, c.kind.at, c.kind.stop)
+        say(&"\": say exact, proxy or judged")
+        end();
+    }
+    if c.weight == 0 {
+        named(input, c.name)
+        say(&"weighs nothing: give it a weight of 1 or more")
+        end();
+    }
+    if (kind == EXACT or kind == PROXY) and c.command == false {
+        named(input, c.name)
+        say(&"is ")
+        put(input, c.kind.at, c.kind.stop)
+        say(&" and needs a command that prints its number")
+        end();
+    }
+    if kind == JUDGED and c.rubric == false {
+        named(input, c.name)
+        say(&"is judged and needs a rubric: what 0 and what 100 look like")
+        end();
+    }
+}
+
+// Whether two of the `n` criteria from `at` have one name.
+function same_name(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = criterion(input, cursor)
+        if it.ok == false { return false }
+        let mutable later = it.stop
+        let mutable j = i + 1
+        while j < n {
+            let other = criterion(input, later)
+            if other.ok == false { return false }
+            if same(input, it.name, other.name) { return true }
+            later = other.stop
+            j = j + 1
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// What a definition says of itself, besides its criteria and complications: its name, the
+// question it answers, and how many objects, axioms, examples and non-examples it has.
+record Outline {
+    name: Field,
+    answers: Field,
+    objects: UnsignedWord,
+    axioms: UnsignedWord,
+    examples: UnsignedWord,
+    non_examples: UnsignedWord,
+}
+
+// What is missing from what a definition says of itself.
+function outline_problems(input: &Slice<UInt8>, it: Outline) -> ()
+    effects { read(input), write_stdout }
+{
+    if it.name.stop <= it.name.at { missing(&"name what is being defined"); }
+    if it.answers.stop <= it.answers.at { missing(&"say what question the definition answers: what one could not decide or measure without it"); }
+    if it.objects == 0 { missing(&"name at least one object the definition speaks of, with its type"); }
+    if it.axioms == 0 { missing(&"state at least one axiom: a condition that holds of exactly the things defined"); }
+    if it.examples == 0 { missing(&"give at least one example that falls under the definition"); }
+    if it.non_examples == 0 { missing(&"give at least one non-example: a definition that excludes nothing defines nothing"); }
+}
+
+// What is missing from its criteria.
+function criteria_problems(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    if n == 0 { missing(&"tie at least one criterion to it, or nothing can be scored against it"); }
+    if same_name(input, at, n) { missing(&"two criteria have the same name"); }
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let c = criterion(input, cursor)
+        if c.ok == false { return }
+        criterion_problems(input, c)
+        cursor = c.stop
+        i = i + 1
+    }
+}
+
+// What is missing from a definition, or nothing when it is one. Answers how many things are
+// missing for it to hold off paper.
+//
+// Law: a definition that names no complication is refused, whatever else it says and however
+// well. (That one which names a complication without an outcome is refused too is tested: it is
+// about what stands in the input.)
+function problems(input: &Slice<UInt8>, it: Outline, criteria_at: UnsignedWord, criteria_n: UnsignedWord, complications_at: UnsignedWord, complications_n: UnsignedWord) -> UnsignedWord
+    effects { read(input), write_stdout }
+    ensures (if complications_n == 0 { result >= 1 } else { true })
+{
+    let found = reality_problems(input, complications_at, complications_n)
+    outline_problems(input, it)
+    criteria_problems(input, criteria_at, criteria_n)
+    found
+}
+
+function not_defined(input: &Slice<UInt8>, what: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Not a definition yet:\n- ")
+    put_joined(input, what, &"\n- ")
+    say(&"\nNothing was saved.")
+}
+
+// The folder a definition is kept in: its name in lower case, with a dash for every run of
+// anything else, and none at its end.
+function slug(input: &Slice<UInt8>, name: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let lo = trim_start(input, name.at, name.stop)
+    let hi = trim_stop(input, lo, name.stop)
+    let mutable at = lo
+    let mutable dash = false
+    while at < hi and at < input.len {
+        let byte = input[at]
+        if (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or (byte >= '0' and byte <= '9') {
+            if dash { write_byte('-') }
+            write_byte(if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte })
+            dash = false
+        } else { dash = true }
+        at = at + 1
+    }
+}

@@ -330,10 +330,14 @@ A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
   estimated or partial. `defintire_rank` compares candidates two at a time and keeps an Elo
   rating for each, for what has no absolute number worth trusting. `defintire_climb` sends
   agents (on your `/default-agent` model) to improve a file: every attempt is measured, only one
-  that scores strictly higher is kept, and the file changes only for something better. It is
-  proven ([`defaults/defintire/LAWS.bend`](defaults/defintire/LAWS.bend)) that a score resting on
-  a proxy or a judgment is never called verified, that no reading scores past the best, that a
-  comparison only moves points between the two compared, and that a climb never goes downhill.
+  that scores strictly higher is kept, and the file changes only for something better. Its
+  decisions are written in Truss ([`defaults/defintire/truss`](defaults/defintire/truss)), which
+  checks as it builds that a score resting on a proxy or a judgment is never called verified,
+  that a comparison only moves points between the two compared, and that a climb never goes
+  downhill. Reading the number a command printed needs numbers with a fraction, which Truss does
+  not have, so that one part stays in Bend, where it is proven
+  ([`defaults/defintire/LAWS.bend`](defaults/defintire/LAWS.bend)) that no reading scores past
+  the best.
   It draws on [hillclimb](https://github.com/rebase-energy/hillclimb) (a verifier scores, the
   best is kept), [Creative-Intelligence](https://github.com/DeepMathLLM/Creative-Intelligence)
   (a concept is formed from the problem it answers, by counterexample and verification) and
@@ -354,7 +358,12 @@ folder of the same name in `~/.wizardry/plugins/`.
 
 ## The Bend core
 
-In this repo, anything that can be written in Bend is written in Bend. wizardry's own decisions,
+Since December 2026 wizardry is moving from Bend to [Truss](https://github.com/finiteloop/truss),
+part by part. The default plugins built here (`when`, `queue`, `division`, `defintire`) are in
+Truss; the core described in this section is still Bend, because Truss builds for Apple-silicon
+Macs and Linux only and the core runs wherever Node does.
+
+In the core, anything that can be written in Bend is written in Bend. wizardry's own decisions,
 computations and texts are in [Bend](https://bend-lang.com) in [`bend/core.bend`](bend/core.bend):
 which plugins load at start and what switching one off or on writes down, how the command line is
 split between wizardry and Pi, what a restart carries over, how calls and results are shown, what

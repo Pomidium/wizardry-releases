@@ -1,0 +1,248 @@
+// A definition, written out. What stands in the input, in order: its name, the question it
+// answers, its objects (symbol, sort, meaning), its primitives, its axioms (name, statement,
+// whether stipulated), its examples, its non-examples, its complications (what, outcome), the
+// same in Bend, its criteria (name, kind, weight, statement, how it is measured, worst, best,
+// whether higher is better), and how much of the weight is exact, proxy and judged.
+
+// A section's title, when the section has something in it.
+function section(title: &Slice<UInt8>, n: UnsignedWord) -> ()
+    effects { read(title), write_stdout }
+{
+    if n == 0 { return }
+    say(&"## ")
+    say(title)
+    say(&"\n\n")
+}
+
+// The fields of a list, a bullet each. Answers where the list ends.
+function bulleted(input: &Slice<UInt8>, title: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input), read(title), write_stdout }
+{
+    let list = fields(input, at)
+    if list.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+    section(title, list.n)
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"- ")
+        put(input, it.at, it.stop)
+        write_byte('\n')
+        cursor = it.stop
+        i = i + 1
+    }
+    if list.n > 0 { write_byte('\n') }
+    Field { ok: true, at: at, stop: list.stop }
+}
+
+// The objects the definition speaks of. Answers where they end.
+function objects(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input), write_stdout }
+{
+    let size = field(input, at)
+    if size.ok == false { return size }
+    let n = count(input, size)
+    section(&"Objects", n)
+    let mutable cursor = size.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let symbol = field(input, cursor)
+        let sort = field(input, symbol.stop)
+        let meaning = field(input, sort.stop)
+        if symbol.ok == false or sort.ok == false or meaning.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"- $")
+        put(input, symbol.at, symbol.stop)
+        say(&" : ")
+        put(input, sort.at, sort.stop)
+        say(&"$ — ")
+        put(input, meaning.at, meaning.stop)
+        write_byte('\n')
+        cursor = meaning.stop
+        i = i + 1
+    }
+    if n > 0 { write_byte('\n') }
+    Field { ok: true, at: at, stop: cursor }
+}
+
+// The conditions of the definition. One that is stipulated is a choice the definer made, not a
+// fact found: the definition says so, so that nobody takes the choice for a discovery.
+function axioms(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input), write_stdout }
+{
+    let size = field(input, at)
+    if size.ok == false { return size }
+    let n = count(input, size)
+    section(&"Axioms", n)
+    let mutable cursor = size.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let name = field(input, cursor)
+        let statement = field(input, name.stop)
+        let stipulated = field(input, statement.stop)
+        if name.ok == false or statement.ok == false or stipulated.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"- **(")
+        put(input, name.at, name.stop)
+        say(&")** $")
+        put(input, statement.at, statement.stop)
+        say(&"$")
+        if yes(input, stipulated) { say(&" *(stipulated: a choice, not a finding)*") }
+        write_byte('\n')
+        cursor = stipulated.stop
+        i = i + 1
+    }
+    if n > 0 { write_byte('\n') }
+    Field { ok: true, at: at, stop: cursor }
+}
+
+function complications(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input), write_stdout }
+{
+    let size = field(input, at)
+    if size.ok == false { return size }
+    let n = count(input, size)
+    section(&"In reality (what goes otherwise than on paper, and what happens then)", n)
+    let mutable cursor = size.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let what = field(input, cursor)
+        let outcome = field(input, what.stop)
+        if what.ok == false or outcome.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"- **")
+        put(input, what.at, what.stop)
+        say(&"** → ")
+        put(input, outcome.at, outcome.stop)
+        write_byte('\n')
+        cursor = outcome.stop
+        i = i + 1
+    }
+    if n > 0 { write_byte('\n') }
+    Field { ok: true, at: at, stop: cursor }
+}
+
+// The criteria, as the definition shows them.
+function criteria(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { host_io, read(input), write_stdout }
+{
+    let size = field(input, at)
+    if size.ok == false { return size }
+    let n = count(input, size)
+    section(&"Criteria", n)
+    let mutable cursor = size.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let name = field(input, cursor)
+        let kind = field(input, name.stop)
+        let weight = field(input, kind.stop)
+        let statement = field(input, weight.stop)
+        let how = field(input, statement.stop)
+        let worst = field(input, how.stop)
+        let best = field(input, worst.stop)
+        let higher = field(input, best.stop)
+        if name.ok == false or kind.ok == false or weight.ok == false or statement.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        if how.ok == false or worst.ok == false or best.ok == false or higher.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"- **")
+        put(input, name.at, name.stop)
+        say(&"** (")
+        put(input, kind.at, kind.stop)
+        say(&", weight ")
+        put_number(count(input, weight))
+        say(&"): $")
+        put(input, statement.at, statement.stop)
+        say(&"$ — from ")
+        put(input, worst.at, worst.stop)
+        say(&" (worst) to ")
+        put(input, best.at, best.stop)
+        say(&" (best)")
+        if yes(input, higher) == false { say(&", lower readings being better") }
+        say(&". Measured by: `")
+        put_short(input, how.at, how.stop, 300)
+        say(&"`\n")
+        cursor = higher.stop
+        i = i + 1
+    }
+    if n > 0 { write_byte('\n') }
+    Field { ok: true, at: at, stop: cursor }
+}
+
+function share(part: UnsignedWord, all: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    put_number(if all == 0 { 0 } else { part * 100 / all })
+    write_byte('%')
+}
+
+// How far a definition can be climbed on evidence: how much of its weight is measured exactly,
+// how much by a stand-in, and how much by judgment.
+function climbable(exact: UnsignedWord, proxy: UnsignedWord, judged: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    let all = exact + proxy + judged
+    say(&"Hill-climbable: ")
+    share(exact, all)
+    say(&" of the weight is exact, ")
+    share(proxy, all)
+    say(&" proxy, ")
+    share(judged, all)
+    say(&" judged. Only a score with every criterion exact is called verified.")
+}
+
+function written(input: &Slice<UInt8>, name: Field, answers: Field) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    say(&"# Definition: ")
+    put(input, name.at, name.stop)
+    say(&"\n\n**Answers:** ")
+    put(input, answers.at, answers.stop)
+    say(&"\n\n")
+    let after_objects = objects(input, answers.stop)
+    if after_objects.ok == false { return }
+    let after_primitives = bulleted(input, &"Primitives (left undefined)", after_objects.stop)
+    if after_primitives.ok == false { return }
+    let after_axioms = axioms(input, after_primitives.stop)
+    if after_axioms.ok == false { return }
+    let after_examples = bulleted(input, &"Examples", after_axioms.stop)
+    if after_examples.ok == false { return }
+    let after_non = bulleted(input, &"Non-examples", after_examples.stop)
+    if after_non.ok == false { return }
+    let after_reality = complications(input, after_non.stop)
+    if after_reality.ok == false { return }
+    let source = field(input, after_reality.stop)
+    if source.ok == false { return }
+    let lo = trim_start(input, source.at, source.stop)
+    let hi = trim_stop(input, lo, source.stop)
+    if hi > lo {
+        say(&"## In Bend\n\n```bend\n")
+        put(input, source.at, hi)
+        say(&"\n```\n\n")
+    }
+    let after_criteria = criteria(input, source.stop)
+    if after_criteria.ok == false { return }
+    let exact = field(input, after_criteria.stop)
+    let proxy = field(input, exact.stop)
+    let judged = field(input, proxy.stop)
+    if exact.ok == false or proxy.ok == false or judged.ok == false { return }
+    climbable(count(input, exact), count(input, proxy), count(input, judged))
+    write_byte('\n')
+}
+
+function defined(input: &Slice<UInt8>, name: Field, folder: Field, text: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Defined \"")
+    put(input, name.at, name.stop)
+    say(&"\", kept in ")
+    put(input, folder.at, folder.stop)
+    say(&".\n\n")
+    put(input, text.at, text.stop)
+}
+
+function no_definition(input: &Slice<UInt8>, name: Field, known: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"No definition named \"")
+    put(input, name.at, name.stop)
+    say(&"\". Defined so far: ")
+    if known.n == 0 { say(&"(none)") } else { put_joined(input, known, &", ") }
+    say(&".")
+}
