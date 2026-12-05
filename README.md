@@ -295,8 +295,10 @@ A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
   stopped with Escape, or one that ended in an error, does not lead into the next: the queue is
   held with what waits in it until `/queue go`, and so is a queue found in a session you open
   again. The queue is kept in the conversation, so it survives a restart and is exported with it.
-  It is proven ([`defaults/queue/LAWS.bend`](defaults/queue/LAWS.bend)) that nothing starts while
-  the agent works, while the queue is held or when it is empty, and that tasks go first in, first out.
+  Its decisions are written in Truss ([`defaults/queue/truss`](defaults/queue/truss)), which
+  checks as it builds that nothing starts while the agent works, while the queue is held or when
+  it is empty, and that a stopped or failed task never leads into the next. That tasks go first
+  in, first out is tested. Like `when`, it stays out of the way on a machine Truss does not build for.
 
 - `division`, a way for the agent to deploy agents: it cuts a task into parts, as many as the
   task has, and hands each to its own agent; all work at the same time in the same directory,

@@ -1,38 +1,54 @@
 // The queue default: tasks that wait, each started when the agent is done with the one before.
 //
-// Its laws (defaults/queue/LAWS.bend) are proven for every input. These tests cover what the laws
-// do not say: that the compiled Bend is the one in the repo, that `/queue ...` reads as
-// documented, and that the next task reaches Pi at the right moment, once, and otherwise not.
+// When a task starts and when the queue holds is checked by Truss as it builds (the `ensures` in
+// defaults/queue/truss/turns.truss). These tests cover what that does not say: that the programs
+// in the repo are what the source builds to, the order of tasks (first in, first out, which Truss
+// could not be made to state), that `/queue ...` reads as documented, and that the next task
+// reaches Pi at the right moment, once, and otherwise not.
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boot as bootWizardry } from '../dist/index.js'
-import { core } from '../defaults/queue/index.js'
+import { core, runs } from '../defaults/queue/index.js'
+import { checkPart, needsTruss } from './truss.mjs'
 
 const QUEUE = fileURLToPath(new URL('../defaults/queue', import.meta.url))
-const find = (name, extra) => [...(process.env.PATH ?? '').split(':'), extra].map((dir) => join(dir, name)).find((file) => existsSync(file))
-const BEND = find('bend', join(homedir(), '.bend', 'bin'))
-const LEAN = find('lean', join(homedir(), '.elan', 'bin'))
+const here = !runs && 'Truss builds no program for this machine'
 
-test('queue: the proofs check, and the compiled Bend in the repo is what the source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
-  const env = { ...process.env, BEND_NO_TELEMETRY: '1', PATH: `${LEAN ? join(LEAN, '..') : ''}:${process.env.PATH}` }
-  const proof = spawnSync(BEND, ['PROOF.bend', ...(LEAN ? ['--verdict'] : [])], { cwd: QUEUE, encoding: 'utf8', env })
-  assert.match(proof.stdout + proof.stderr, /ALL PROOFS CHECK/)
-  const laws = [...readFileSync(join(QUEUE, 'LAWS.bend'), 'utf8').matchAll(/^law (\w+):/gm)].map((match) => match[1])
-  const proofs = [...readFileSync(join(QUEUE, 'PROOF.bend'), 'utf8').matchAll(/^def Laws\.(\w+)\(/gm)].map((match) => match[1])
-  assert.deepEqual([...proofs].sort(), [...laws].sort())
-  assert.equal(laws.length, 10)
-  const out = join(mkdtempSync(join(tmpdir(), 'wizardry-queue-core-')), 'core.mjs')
-  execFileSync(BEND, ['queue.bend', '-o', out], { cwd: QUEUE, env })
-  assert.equal(readFileSync(join(QUEUE, 'core.mjs'), 'utf8'), readFileSync(out, 'utf8'), 'defaults/queue/core.mjs is stale: run `npm run core`')
+test('queue: Truss accepts the source, and the programs in the repo are what it builds to', needsTruss, () => {
+  // The laws: each is a clause Truss proved, and stays one.
+  checkPart('defaults/queue', [
+    '(if waiting == 0 { result == false } else { true })', // empty_never_starts
+    '(if busy { result == false } else { true })', // busy_never_starts
+    '(if paused { result == false } else { true })', // held_never_starts
+    '(if aborted { result == false } else { true })', // stopped_does_not_run_on
+    '(if failed { result == false } else { true })', // failed_does_not_run_on
+    '(if paused == false and aborted == false and failed == false and waiting > 0 { result == true } else { true })', // done_runs_on
+  ])
 })
 
-test('queue: tasks go first in first out, blanks are no tasks, and /queue reads a few words and takes the rest as a task', () => {
+test('queue: what was a law of the order of tasks and is now tested', { skip: here }, () => {
+  let seed = 3
+  const rnd = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n
+  const text = () => ['a', 'fix the tests', ' b ', 'x\ny', 'é', '7'][rnd(6)] + (rnd(2) ? '' : String(rnd(9)))
+  const some = (most) => Array.from({ length: rnd(most) }, text)
+  for (let i = 0; i < 60; i++) {
+    const items = [text(), ...some(4)]
+    const tasks = [...some(4), ...['', ' ', '\n'].slice(rnd(4))]
+    assert.equal(core.next(core.add(items, tasks)), items[0], 'first_stays_first')
+    assert.deepEqual(core.add(items, []), items, 'nothing_added_nothing_changes')
+    assert.deepEqual([core.next(items), ...core.rest(items)], items, 'taking_loses_nothing')
+  }
+  assert.deepEqual(core.add([], ['', '  ', '\n\t ']), [], 'blank_is_no_task')
+  assert.equal(core.next([]), '')
+  assert.deepEqual(core.rest([]), [])
+})
+
+test('queue: tasks go first in first out, blanks are no tasks, and /queue reads a few words and takes the rest as a task', { skip: here }, () => {
   assert.deepEqual(core.add(['a'], [' b ', '', ' \n', 'c\n']), ['a', 'b', 'c'])
   assert.equal(core.next(['a', 'b']), 'a')
   assert.deepEqual(core.rest(['a', 'b']), ['b'])
@@ -80,7 +96,7 @@ async function session(entries = []) {
   return { on, call, done, queue, sent, said, state, entries, waits, plugins, actions, root, piCtx }
 }
 
-test('queue: each task starts when the agent is done with the one before, in order, and never before', async () => {
+test('queue: each task starts when the agent is done with the one before, in order, and never before', { skip: here }, async () => {
   const { done, queue, sent, said, state, waits, actions } = await session()
   await done()
   assert.deepEqual(sent, [], 'with nothing queued, nothing is ever sent')
@@ -108,7 +124,7 @@ test('queue: each task starts when the agent is done with the one before, in ord
   assert.equal(await actions.invoke('queue', {}), 'Nothing is queued.')
 })
 
-test('queue: a task that was stopped or failed holds the queue until /queue go', async () => {
+test('queue: a task that was stopped or failed holds the queue until /queue go', { skip: here }, async () => {
   const { done, queue, call, sent, said, state, waits } = await session()
   state.idle = false
   await queue('second')
@@ -150,7 +166,7 @@ test('queue: a task that was stopped or failed holds the queue until /queue go',
   assert.equal(sent.length, 2)
 })
 
-test('queue: it belongs to the conversation, comes back held, and goes with the plugin', async () => {
+test('queue: it belongs to the conversation, comes back held, and goes with the plugin', { skip: here }, async () => {
   const first = await session()
   first.state.idle = false
   await first.queue('later')
@@ -173,7 +189,7 @@ test('queue: it belongs to the conversation, comes back held, and goes with the 
   await again.root.fiber.dispose()
 })
 
-test('queue: an agent deployed on a part of a task has no queue', async () => {
+test('queue: an agent deployed on a part of a task has no queue', { skip: here }, async () => {
   process.env.WIZARDRY_DIVISION = '{}'
   try {
     const { actions, on } = await session()

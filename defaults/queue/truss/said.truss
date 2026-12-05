@@ -1,0 +1,99 @@
+// What is said: to the user by `/queue` and as tasks start or the queue holds, and to the agent.
+
+// The tasks, a numbered line each, cut short.
+function numbered(input: &Slice<UInt8>, items: Fields) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    let mutable cursor = items.at
+    let mutable i: UnsignedWord = 0
+    while i < items.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if i > 0 { write_byte('\n') }
+        put_number(i + 1)
+        say(&". ")
+        put_brief(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+function how() -> ()
+    effects { write_stdout }
+{
+    say(&"/queue <task> adds one, /queue drop <n> removes one, /queue clear empties it, /queue pause holds it, /queue go carries on.")
+}
+
+// What `/queue` shows.
+function listed(input: &Slice<UInt8>, items: Fields, paused: Bool) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    if items.n == 0 {
+        say(&"Nothing is queued")
+        if paused { say(&", and the queue is held") }
+        say(&". /queue <task> adds one: it starts as soon as the agent is done with what it is on.\n")
+        how()
+        return
+    }
+    say(&"Queued, next first:\n")
+    numbered(input, items)
+    write_byte('\n')
+    if paused { say(&"Held: nothing starts until /queue go.") } else { say(&"Each starts as soon as the agent is done with the one before.") }
+    write_byte('\n')
+    how()
+}
+
+// The action, as the agent reads it in its tool list: what it is, then what `add`, `drop` and
+// `clear` are.
+function about() -> ()
+    effects { write_stdout }
+{
+    let action = "The queue: tasks for after the one you are on. When you have answered, the first one waiting is handed to you as the next message, and so on. Use it when the user gives work for later (\"after this, do X\", a list to get through): one task each, worded to stand by itself. Not for the steps of the task you are on. With no arguments it returns what waits."
+    put_field(&action, 0, action.len)
+    let adds = "Tasks to put at the end, in order."
+    put_field(&adds, 0, adds.len)
+    let drops = "Remove the task at this position (1 is next)."
+    put_field(&drops, 0, drops.len)
+    let clears = "Remove every task that waits."
+    put_field(&clears, 0, clears.len)
+}
+
+// What the agent is told after it touched the queue.
+function told(input: &Slice<UInt8>, items: Fields, paused: Bool) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    if items.n == 0 { say(&"Nothing is queued."); return }
+    say(&"Queued, next first:\n")
+    numbered(input, items)
+    write_byte('\n')
+    if paused {
+        say(&"The queue is held: nothing starts until the user types /queue go.")
+    } else {
+        say(&"Do not start these now. Finish what you are on and answer; the first is then handed to you.")
+    }
+}
+
+// Said to the user as a queued task starts.
+function starting(input: &Slice<UInt8>, task: Field, left: UnsignedWord) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    say(&"Queue: on to ")
+    put_brief(input, task.at, task.stop)
+    say(&" (")
+    if left == 0 { say(&"nothing waits after it") } else {
+        put_number(left)
+        say(&" waiting after it")
+    }
+    say(&").")
+}
+
+// Said to the user when the queue is held with tasks in it.
+function held(aborted: Bool, failed: Bool, waiting: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    say(&"Queue held with ")
+    put_number(waiting)
+    say(&" waiting: ")
+    if aborted { say(&"the last task was stopped") } else if failed { say(&"the last task ended in an error") } else { say(&"this session was opened again") }
+    say(&". /queue go carries on, /queue shows what waits.")
+}

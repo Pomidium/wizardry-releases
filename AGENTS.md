@@ -115,7 +115,7 @@ Read in this order:
 | `defaults/defintire/` | The defintire default: `defintire.bend` (what counts as a definition, how a reading becomes a score, when a score is verified, how ratings move, which attempt a climb keeps, and the method), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which runs the commands, asks the judge and starts the agents |
 | `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
 | `truss/` | What every part written in Truss shares: `wire/wire.truss` (the fields the host sends and the answer) and `wire/text.truss` (trimming, cutting by characters), `ask.mjs` (the host's side: `program`, `many`), `build.sh` (`npm run truss`) and `parts` (the folders it builds). `test/truss.mjs` is what each part's test calls |
-| `defaults/queue/` | The queue default: `queue.bend` (what a task is, their order, whether the next starts now, when the queue is held, how `/queue` reads and what is said), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which listens to Pi, keeps the list in the session and hands the next task over |
+| `defaults/queue/` | The queue default, in Truss: `truss/` (`turns.truss` whether the next task starts now and when the queue is held, `tasks.truss` what a task is, their order and how `/queue` reads, `said.truss` what is said, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/queue`, and `index.js`, which listens to Pi, keeps the list in the session and hands the next task over |
 | `defaults/memory/` | The memory plugin, copied in whole from its own repository (see below). Never edit it here |
 | `src/plugins/*.ts` | The builtins; `rtk.ts` is the example of wrapping another plugin's action, `update.ts` of `task/end` and slash commands |
 
@@ -180,7 +180,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-`defaults/when/` is done and is the pattern for the rest. Until a part is moved it stays Bend, and
+`defaults/when/` and `defaults/queue/` are done and are the pattern for the rest. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/`, built to one program per target in
@@ -208,6 +208,10 @@ the rules above hold for it.
 - **Text is bytes.** A character is counted as one whatever its length (a byte below 128 or from
   192 begins one); only ASCII letters are folded. Words of a text are kept lower-cased with a
   zero byte after each (`words.truss`), which is what makes matching a walk with no allocation.
+- **What bit in a proof clause:** one `ensures` per def (join several with `and`, each in
+  parentheses); no `else if` (nest the `if`); no `result == (a and b)` (say it as an `if`). A
+  law about two defs together is stated on a def that calls both (`runs_on`), since a clause
+  sees a callee only through the callee's own `ensures`: give those the whole answer.
 - **What bit:** `from` and `to` are keywords; a def that answers nothing is declared `-> ()`;
   `read_byte` does not build for Linux x86-64, so input is read with `Files.read_input`; an
   owner (`Storage`) must be released on every path, early returns included; `truss lock
@@ -329,8 +333,8 @@ run `npm run truss`, commit `bin/` with it.
 
 ### The queue default
 
-`defaults/queue/` is built here like division: edit `queue.bend`, run `npm run core`, commit
-`core.mjs` with it.
+`defaults/queue/` is written in Truss (see "Truss"): edit `truss/*.truss`, run `npm run truss`,
+commit `bin/` with it.
 
 - **It sends the agent a user message, by the owner's request**: when a task is done, the first
   one waiting is sent with `api.sendUserMessage`. It listens to Pi's `agent_settled` (not
@@ -339,8 +343,12 @@ run `npm run truss`, commit `bin/` with it.
   handler is run by Pi as soon as the handler returns, in `-p` mode too.
 - **A task that was not done does not run on.** Aborted (`agent_settled.aborted`), ended in an
   error (the last assistant message's `stopReason`), or found in a session opened again: the
-  queue is held until `/queue go`. `stopped_does_not_run_on` and `failed_does_not_run_on` are the
-  laws; do not make a held queue start by another route.
+  queue is held until `/queue go`. The laws are the `ensures` of `runs_on` in `turns.truss`,
+  which is `starts` after `pauses` as the host calls them; do not make a held queue start by
+  another route.
+- Of the ten laws it had in Bend, six are clauses Truss proves (`starts`, `runs_on`). Four are
+  tests now (first in first out, adding nothing, a blank is no task, taking loses none): they
+  are about which bytes are answered, and Truss has no way to state what a def writes.
 - The queue is `queue:state` entries in the session (`{items, paused}`, the last one on the
   branch counts), so there is no folder of the home and nothing to export. `session_start` and
   `session_tree` read it back.

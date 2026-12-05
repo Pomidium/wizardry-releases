@@ -1,0 +1,170 @@
+// Wire: how the host asks a part written in Truss.
+//
+// What is asked comes on standard input as fields, each its length in bytes in decimal, a newline,
+// and that many bytes; the first field names what is asked. The answer goes to standard output:
+// a text as it is, a list as fields again. The host's side is truss/ask.mjs.
+//
+// This file and text.truss are shared by every part: `npm run truss` copies truss/wire/ into each
+// part's package as `wire/`. Edit them here, never the copies.
+
+// A field of the input: `input[at..stop]`, the next one beginning at `stop`.
+record Field {
+    ok: Bool,
+    at: UnsignedWord,
+    stop: UnsignedWord,
+}
+
+// Everything on standard input, up to the room `owner` has.
+function read_all(owner: Storage<UInt8>) -> Storage<UInt8>
+    imports F = Files
+    effects { host_io }
+{
+    let mutable bytes = owner
+    let mutable chunk: [UInt8; 16384] = [0; 16384]
+    while bytes.len < bytes.capacity {
+        match F.read_input(&mutable chunk) {
+            Progress(got) => {
+                let mutable i: UnsignedWord = 0
+                while i < got and i < chunk.len and bytes.len < bytes.capacity {
+                    initialize_next(bytes, chunk[i]);
+                    i = i + 1
+                }
+            },
+            EndOfInput => { return bytes },
+            Interrupted => {},
+            Failed(_) => { return bytes },
+        };
+    }
+    bytes
+}
+
+// The field that begins at `at`: `input[field.at..field.stop]`, the next one beginning at `stop`.
+function field(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+    ensures if result.ok { result.at <= result.stop and result.stop <= input.len } else { true }
+{
+    let mutable cursor = at
+    let mutable size: UnsignedWord = 0
+    let mutable digits: UnsignedWord = 0
+    while cursor < input.len and input[cursor] >= '0' and input[cursor] <= '9' and digits < 12 {
+        size = size * 10 + UnsignedWord(input[cursor] - '0')
+        cursor = cursor + 1
+        digits = digits + 1
+    }
+    if digits == 0 or cursor >= input.len or input[cursor] != '\n' { return Field { ok: false, at: 0, stop: 0 } }
+    let start = cursor + 1
+    if size > input.len - start { return Field { ok: false, at: 0, stop: 0 } }
+    Field { ok: true, at: start, stop: start + size }
+}
+
+// A field read as a count.
+function count(input: &Slice<UInt8>, it: Field) -> UnsignedWord
+    effects { read(input) }
+{
+    let mutable value: UnsignedWord = 0
+    let mutable at = it.at
+    while at < it.stop and at < input.len and at - it.at < 12 {
+        if input[at] >= '0' and input[at] <= '9' { value = value * 10 + UnsignedWord(input[at] - '0') }
+        at = at + 1
+    }
+    value
+}
+
+function same(input: &Slice<UInt8>, a: Field, b: Field) -> Bool
+    effects { read(input) }
+{
+    if a.stop - a.at != b.stop - b.at { return false }
+    let mutable i: UnsignedWord = 0
+    while a.at + i < a.stop and a.at + i < input.len and b.at + i < input.len {
+        if input[a.at + i] != input[b.at + i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+function put(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> ()
+    effects { read(bytes), write_stdout }
+{
+    let mutable at = lo
+    while at < hi and at < bytes.len {
+        write_byte(bytes[at])
+        at = at + 1
+    }
+}
+
+function say(bytes: &Slice<UInt8>) -> ()
+    effects { read(bytes), write_stdout }
+{
+    put(bytes, 0, bytes.len)
+}
+
+function put_number(value: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    if value >= 10 { put_number(value / 10) }
+    write_byte('0' + UInt8(value modulo 10))
+}
+
+// One item of a list that is answered.
+function put_field(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> ()
+    effects { read(bytes), write_stdout }
+{
+    put_number(hi - lo)
+    write_byte('\n')
+    put(bytes, lo, hi)
+}
+
+// A list of the input: how many fields, the first beginning at `at`, the last ending at `stop`.
+record Fields {
+    ok: Bool,
+    n: UnsignedWord,
+    at: UnsignedWord,
+    stop: UnsignedWord,
+}
+
+// The list that begins at `at`: a field that counts, then that many fields.
+function fields(input: &Slice<UInt8>, at: UnsignedWord) -> Fields
+    effects { read(input) }
+{
+    let size = field(input, at)
+    if size.ok == false { return Fields { ok: false, n: 0, at: 0, stop: 0 } }
+    let n = count(input, size)
+    let mutable cursor = size.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = field(input, cursor)
+        if it.ok == false { return Fields { ok: false, n: 0, at: 0, stop: 0 } }
+        cursor = it.stop
+        i = i + 1
+    }
+    Fields { ok: true, n: n, at: size.stop, stop: cursor }
+}
+
+// Whether a field says yes: the host sends 1 for true.
+function yes(input: &Slice<UInt8>, it: Field) -> Bool
+    effects { read(input) }
+{
+    it.stop == it.at + 1 and it.at < input.len and input[it.at] == '1'
+}
+
+function put_bool(value: Bool) -> ()
+    effects { write_stdout }
+{
+    write_byte(if value { '1' } else { '0' })
+}
+
+// Whether a field holds exactly `name`.
+function is(input: &Slice<UInt8>, it: Field, name: &Slice<UInt8>) -> Bool
+    effects { read(input), read(name) }
+{
+    if it.stop - it.at != name.len { return false }
+    let mutable i: UnsignedWord = 0
+    while i < name.len and it.at + i < input.len {
+        if input[it.at + i] != name[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+// The room for what is asked: more than any text the host sends.
+const ROOM: UnsignedWord = 4194304

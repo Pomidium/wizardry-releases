@@ -1,0 +1,89 @@
+// queue: tasks that wait their turn. When the agent is completely done with what it is on, the
+// first one waiting is handed to it as the next message, and so on down the list.
+//
+// What is decided here: what counts as a task, in which order they go, whether the next one starts
+// now, when the queue holds instead, how `/queue ...` reads, and every text said about it.
+//
+// The host (../index.js) asks one thing per run; wire/wire.truss says how.
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"queue"); return 0 }
+    if is(input, op, &"about") { about(); return 0 }
+    if is(input, op, &"paused_now") { say(&"Queue held: nothing starts until /queue go."); return 0 }
+    if is(input, op, &"cleared") { say(&"Queue emptied."); return 0 }
+    if is(input, op, &"busy_go") {
+        say(&"Queue carries on: the next task starts as soon as the agent is done with what it is on.")
+        return 0
+    }
+    if is(input, op, &"command") {
+        let args = field(input, op.stop)
+        if args.ok == false { return 64 }
+        command(input, args)
+        return 0
+    }
+    if is(input, op, &"starts") or is(input, op, &"pauses") or is(input, op, &"held") {
+        // Yes or no, twice or three times, then the queue.
+        let a = field(input, op.stop)
+        if a.ok == false { return 64 }
+        let b = field(input, a.stop)
+        if b.ok == false { return 64 }
+        if is(input, op, &"starts") {
+            let items = fields(input, b.stop)
+            if items.ok == false { return 64 }
+            put_bool(starts(yes(input, a), yes(input, b), items.n))
+            return 0
+        }
+        if is(input, op, &"held") {
+            let items = fields(input, b.stop)
+            if items.ok == false { return 64 }
+            held(yes(input, a), yes(input, b), items.n)
+            return 0
+        }
+        let c = field(input, b.stop)
+        if c.ok == false { return 64 }
+        let items = fields(input, c.stop)
+        if items.ok == false { return 64 }
+        put_bool(pauses(yes(input, a), yes(input, b), yes(input, c), items.n))
+        return 0
+    }
+    if is(input, op, &"starting") {
+        let task = field(input, op.stop)
+        if task.ok == false { return 64 }
+        let left = fields(input, task.stop)
+        if left.ok == false { return 64 }
+        starting(input, task, left.n)
+        return 0
+    }
+    // The rest begin with the queue.
+    let items = fields(input, op.stop)
+    if items.ok == false { return 64 }
+    if is(input, op, &"next") { next(input, items); return 0 }
+    if is(input, op, &"rest") { drop(input, items, 1); return 0 }
+    if is(input, op, &"add") {
+        let tasks = fields(input, items.stop)
+        if tasks.ok == false { return 64 }
+        add(input, items, tasks)
+        return 0
+    }
+    let last = field(input, items.stop)
+    if last.ok == false { return 64 }
+    if is(input, op, &"drop") {
+        drop(input, items, number(input, last.at, last.stop))
+        return 0
+    }
+    if is(input, op, &"listed") { listed(input, items, yes(input, last)); return 0 }
+    if is(input, op, &"told") { told(input, items, yes(input, last)); return 0 }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}

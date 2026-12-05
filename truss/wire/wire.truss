@@ -114,6 +114,45 @@ function put_field(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> 
     put(bytes, lo, hi)
 }
 
+// A list of the input: how many fields, the first beginning at `at`, the last ending at `stop`.
+record Fields {
+    ok: Bool,
+    n: UnsignedWord,
+    at: UnsignedWord,
+    stop: UnsignedWord,
+}
+
+// The list that begins at `at`: a field that counts, then that many fields.
+function fields(input: &Slice<UInt8>, at: UnsignedWord) -> Fields
+    effects { read(input) }
+{
+    let size = field(input, at)
+    if size.ok == false { return Fields { ok: false, n: 0, at: 0, stop: 0 } }
+    let n = count(input, size)
+    let mutable cursor = size.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = field(input, cursor)
+        if it.ok == false { return Fields { ok: false, n: 0, at: 0, stop: 0 } }
+        cursor = it.stop
+        i = i + 1
+    }
+    Fields { ok: true, n: n, at: size.stop, stop: cursor }
+}
+
+// Whether a field says yes: the host sends 1 for true.
+function yes(input: &Slice<UInt8>, it: Field) -> Bool
+    effects { read(input) }
+{
+    it.stop == it.at + 1 and it.at < input.len and input[it.at] == '1'
+}
+
+function put_bool(value: Bool) -> ()
+    effects { write_stdout }
+{
+    write_byte(if value { '1' } else { '0' })
+}
+
 // Whether a field holds exactly `name`.
 function is(input: &Slice<UInt8>, it: Field, name: &Slice<UInt8>) -> Bool
     effects { read(input), read(name) }

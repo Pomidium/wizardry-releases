@@ -57,3 +57,46 @@ function put_clipped(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, n
     write_byte(128)
     write_byte(166)
 }
+
+// Whether a byte parts words: space, and when `loose` also `_` and `-`.
+function is_sep(byte: UInt8, loose: Bool) -> Bool
+    terminates
+{
+    is_space(byte) or (loose and (byte == '_' or byte == '-'))
+}
+
+// `bytes[lo..hi]` appended to `owner` with every run of separators as one space, and none at
+// either end. Needs room for as many bytes as it reads.
+function squash(owner: Storage<UInt8>, bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, loose: Bool) -> Storage<UInt8>
+    effects { read(bytes) }
+{
+    let mutable out = owner
+    let mutable at = lo
+    let mutable started = false
+    let mutable pending = false
+    while at < hi and at < bytes.len {
+        let byte = bytes[at]
+        if is_sep(byte, loose) {
+            pending = started
+        } else {
+            if pending { initialize_next(out, ' '); }
+            initialize_next(out, byte);
+            started = true
+            pending = false
+        }
+        at = at + 1
+    }
+    out
+}
+
+// One value on a line of its own: `bytes[lo..hi]` on one line and cut to 72 characters, or ""
+// when nothing is left of it.
+function put_brief(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> ()
+    effects { host_io, read(bytes), write_stdout }
+{
+    if hi <= lo { say(&"\"\""); return }
+    let owner = match allocate<UInt8>(hi - lo) { Success(o) => o, Error(_) => { return } }
+    let line = squash(owner, bytes, lo, hi, false)
+    if line.len == 0 { say(&"\"\"") } else { put_clipped(&line, 0, line.len, 72) }
+    release_storage(line)
+}

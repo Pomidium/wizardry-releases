@@ -1,0 +1,43 @@
+// When the next task starts, and when the queue holds instead. `waiting` is how many tasks wait.
+
+// Whether the task whose turn it is starts now: only when the agent is on nothing, the queue is
+// not held, and something waits.
+//
+// Laws: with nothing queued, nothing starts (the agent is never handed a message nobody wrote);
+// while the agent is on a task, the next one does not start; a held queue starts nothing.
+function starts(busy: Bool, paused: Bool, waiting: UnsignedWord) -> Bool
+    ensures (if waiting == 0 { result == false } else { true })
+        and (if busy { result == false } else { true })
+        and (if paused { result == false } else { true })
+        and (if busy == false and paused == false and waiting > 0 { result == true } else { result == false })
+    terminates
+{
+    if busy or paused { return false }
+    waiting > 0
+}
+
+// Whether the queue is held once a task has ended. A task the user stopped, or one that ended in
+// an error, was not done: what waits behind it does not run on until the user says so. A session
+// opened again is read the same way, as a task that was stopped.
+function pauses(paused: Bool, aborted: Bool, failed: Bool, waiting: UnsignedWord) -> Bool
+    ensures if paused or ((aborted or failed) and waiting > 0) { result == true } else { result == false }
+    terminates
+{
+    if paused { return true }
+    if aborted or failed { return waiting > 0 }
+    false
+}
+
+// Whether a task that has ended leads into the next one. Nothing calls this: it is here for
+// what Truss proves of it, which is about `pauses` and `starts` together, as the host uses them.
+//
+// Laws: a task the user stopped does not lead into the next one, nor does one that ended in an
+// error; a task that was done does, when one waits and the queue was not held.
+function runs_on(paused: Bool, aborted: Bool, failed: Bool, waiting: UnsignedWord) -> Bool
+    ensures (if aborted { result == false } else { true })
+        and (if failed { result == false } else { true })
+        and (if paused == false and aborted == false and failed == false and waiting > 0 { result == true } else { true })
+    terminates
+{
+    starts(false, pauses(paused, aborted, failed, waiting), waiting)
+}

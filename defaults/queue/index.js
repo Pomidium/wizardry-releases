@@ -16,44 +16,46 @@
 // it survives a restart, comes back with a resumed session, follows a branch, and is exported
 // with the conversation. Nothing is kept anywhere else.
 //
-// Every decision is made in Bend (queue.bend, compiled to core.mjs) and what must hold is proven
-// (LAWS.bend, PROOF.bend): nothing starts while the agent works, while the queue is held or when
-// it is empty; a stopped or failed task never runs on into the next; first in, first out. This
-// file only listens to Pi, keeps the list and hands the next task over.
+// Every decision is made in Truss (truss/, built to bin/<target>/queue), which checks what must
+// hold as it builds: nothing starts while the agent works, while the queue is held or when it is
+// empty, and a stopped or failed task never runs on into the next. That tasks go first in, first
+// out is tested. This file only listens to Pi, keeps the list and hands the next task over.
 
-import bend from './core.mjs'
+import { many, program } from '../../truss/ask.mjs'
 
 export const name = 'queue'
 
 /** The session entry that holds the queue as it stands. The last one on the branch counts. */
 const STATE = 'queue:state'
 
-// ---- the crossing to Bend: arrays in, answers out, no decisions -------------------------------
-
-const list = (items) => items.reduceRight((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' })
-const array = (items) => { const out = []; for (let at = items; at.$ === 'Con'; at = at.tail) out.push(at.head); return out }
+// The crossing to Truss: what is asked, as fields. No decisions.
+const { runs, said, listed } = program(import.meta.url, 'queue')
+/** Whether the program answers on this machine. Where it does not, queue stays out of the way. */
+export { runs }
 const strings = (value) => (Array.isArray(value) ? value : [value]).filter((item) => typeof item === 'string')
+const bit = (value) => (value ? 1 : 0)
+const about = () => { const [action, add, drop, clear] = listed('about'); return { action, add, drop, clear } }
 
 export const core = {
-  add: (items, tasks) => array(bend.add(list(items), list(tasks))),
-  drop: (items, n) => array(bend.drop(list(items), n)),
-  next: (items) => bend.next(list(items)),
-  rest: (items) => array(bend.rest(list(items))),
-  starts: (busy, paused, items) => bend.starts(busy, paused, list(items)),
-  pauses: (paused, aborted, failed, items) => bend.pauses(paused, aborted, failed, list(items)),
+  add: (items, tasks) => listed('add', many(items), many(tasks)),
+  drop: (items, n) => listed('drop', many(items), n),
+  next: (items) => said('next', many(items)),
+  rest: (items) => listed('rest', many(items)),
+  starts: (busy, paused, items) => said('starts', bit(busy), bit(paused), many(items)) === '1',
+  pauses: (paused, aborted, failed, items) => said('pauses', bit(paused), bit(aborted), bit(failed), many(items)) === '1',
   /** `/queue ...` as { $: 'Show' | 'Clear' | 'Pause' | 'Go' } | { $: 'Drop', n } | { $: 'Add', task }. */
-  command: (args) => bend.command(args),
-  listed: (items, paused) => bend.listed(list(items), paused),
-  told: (items, paused) => bend.told(list(items), paused),
-  starting: (task, left) => bend.starting(task, list(left)),
-  held: (aborted, failed, items) => bend.held(aborted, failed, list(items)),
-  said: { paused: () => bend.paused_now(), cleared: () => bend.cleared(), busyGo: () => bend.busy_go() },
-  about: { action: () => bend.about(), add: () => bend.about_add(), drop: () => bend.about_drop(), clear: () => bend.about_clear() },
+  command: (args) => { const [$, more] = listed('command', args); return $ === 'Drop' ? { $, n: Number(more) } : $ === 'Add' ? { $, task: more } : { $ } },
+  listed: (items, paused) => said('listed', many(items), bit(paused)),
+  told: (items, paused) => said('told', many(items), bit(paused)),
+  starting: (task, left) => said('starting', task, many(left)),
+  held: (aborted, failed, items) => said('held', bit(aborted), bit(failed), many(items)),
+  said: { paused: () => said('paused_now'), cleared: () => said('cleared'), busyGo: () => said('busy_go') },
+  about,
 }
 
 export function apply(ctx) {
   // An agent deployed on a part of a task has one task, and ends with it.
-  if (process.env.WIZARDRY_DIVISION) return
+  if (process.env.WIZARDRY_DIVISION || !runs) return
 
   let items = []
   let paused = false
@@ -141,15 +143,16 @@ export function apply(ctx) {
   ctx.effect(() => () => { try { unhook?.() } catch {} }, 'queue.hooks')
 
   // The agent's way onto the list: what the user says in passing ("after this, do X").
+  const texts = core.about()
   ctx.actions.register({
     name: 'queue',
-    description: core.about.action(),
+    description: texts.action,
     parameters: {
       type: 'object',
       properties: {
-        add: { type: 'array', items: { type: 'string' }, description: core.about.add() },
-        drop: { type: 'integer', minimum: 1, description: core.about.drop() },
-        clear: { type: 'boolean', description: core.about.clear() },
+        add: { type: 'array', items: { type: 'string' }, description: texts.add },
+        drop: { type: 'integer', minimum: 1, description: texts.drop },
+        clear: { type: 'boolean', description: texts.clear },
       },
     },
     execute({ add, drop, clear } = {}) {

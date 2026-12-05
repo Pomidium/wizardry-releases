@@ -1,0 +1,137 @@
+// Tasks: what counts as one, in which order they go, and how `/queue ...` reads.
+
+// The `list` as it is, said as fields.
+function put_all(input: &Slice<UInt8>, list: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put_field(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// The tasks among what was given: each without the space around it, and none of them blank.
+// A task with nothing in it is not a task.
+function put_clean(input: &Slice<UInt8>, tasks: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = tasks.at
+    let mutable i: UnsignedWord = 0
+    while i < tasks.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        let lo = trim_start(input, it.at, it.stop)
+        let hi = trim_stop(input, lo, it.stop)
+        if hi > lo { put_field(input, lo, hi) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// New tasks go behind the ones that wait.
+function add(input: &Slice<UInt8>, items: Fields, tasks: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    put_all(input, items)
+    put_clean(input, tasks)
+}
+
+// The task whose turn it is: the first, or nothing when none waits.
+function next(input: &Slice<UInt8>, items: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    if items.n == 0 { return }
+    let it = field(input, items.at)
+    if it.ok { put(input, it.at, it.stop) }
+}
+
+// The queue without its `n`th task, counted from 1 as it is listed. No such task, nothing
+// removed. The ones that wait behind the first are the queue without its first.
+function drop(input: &Slice<UInt8>, items: Fields, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = items.at
+    let mutable i: UnsignedWord = 0
+    while i < items.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if i + 1 != n { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// Whether `input[lo..hi]` is exactly `word`.
+function word_is(input: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, word: &Slice<UInt8>) -> Bool
+    effects { read(input), read(word) }
+{
+    is(input, Field { ok: true, at: lo, stop: hi }, word)
+}
+
+// A number written in digits alone that fits in 32 bits, or 4294967296 for anything else.
+function number(input: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> UnsignedWord
+    effects { read(input) }
+    ensures result <= 4294967296
+{
+    if lo >= hi { return 4294967296 }
+    let mutable value: UnsignedWord = 0
+    let mutable at = lo
+    while at < hi and at < input.len
+        invariant value <= 4294967295
+    {
+        let byte = input[at]
+        if byte < '0' or byte > '9' { return 4294967296 }
+        value = value * 10 + UnsignedWord(byte - '0')
+        if value > 4294967295 { return 4294967296 }
+        at = at + 1
+    }
+    value
+}
+
+// `/queue ...`: one of a few words alone, `drop` and a number, and anything else is a task. So
+// "drop the old table" is a task and "drop 2" removes the second. Answered as fields: what it
+// is (Show, Clear, Pause, Go, Drop, Add), then the number or the task.
+function command(input: &Slice<UInt8>, args: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let lo = trim_start(input, args.at, args.stop)
+    let hi = trim_stop(input, lo, args.stop)
+    if hi <= lo or word_is(input, lo, hi, &"list") or word_is(input, lo, hi, &"show") or word_is(input, lo, hi, &"drop") {
+        put_field(&"Show", 0, 4)
+        return
+    }
+    if word_is(input, lo, hi, &"clear") { put_field(&"Clear", 0, 5); return }
+    if word_is(input, lo, hi, &"pause") or word_is(input, lo, hi, &"hold") or word_is(input, lo, hi, &"stop") {
+        put_field(&"Pause", 0, 5)
+        return
+    }
+    if word_is(input, lo, hi, &"go") or word_is(input, lo, hi, &"resume") or word_is(input, lo, hi, &"start") or word_is(input, lo, hi, &"continue") {
+        put_field(&"Go", 0, 2)
+        return
+    }
+    if hi - lo >= 5 and word_is(input, lo, lo + 5, &"drop ") {
+        let from_n = trim_start(input, lo + 5, hi)
+        let n = number(input, from_n, trim_stop(input, from_n, hi))
+        if n <= 4294967295 {
+            put_field(&"Drop", 0, 4)
+            // The number as a field: its digits, counted first.
+            let mutable digits: UnsignedWord = 1
+            let mutable left = n / 10
+            while left > 0 {
+                digits = digits + 1
+                left = left / 10
+            }
+            put_number(digits)
+            write_byte('\n')
+            put_number(n)
+            return
+        }
+    }
+    put_field(&"Add", 0, 3)
+    put_field(input, lo, hi)
+}
