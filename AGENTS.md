@@ -156,6 +156,14 @@ One piece is still Bend: `defaults/defintire/reading.bend`, which needs numbers 
 
 - **wizardry runs where Truss builds**: Apple-silicon Macs, Linux on ARM64 and on x86-64. The
   owner chose that when the core moved. The core cannot stay out of the way as a default does.
+  On any other machine `src/core.ts` says so and ends before anything is asked (the one text
+  of wizardry's that is not in Truss: no program can run there to say it), and names the way
+  back: `WIZARDRY_REF=everywhere sh install.sh`. `everywhere` is a branch of the public mirror
+  that stays at the last version whose core was Bend (`Pomidium/wizardry@e7a2bbb`); the
+  updater follows the ref an install was made from, so such an install stays there. `install.sh`
+  picks that ref by itself on such a machine. An install that was already there when the core
+  moved runs the updater it has, which brings it here once; then it is told the line above.
+  Do not move `everywhere`, and do not delete it.
 - No file here is to pass 1000 lines: when one would, give the concern a file of its own in
   the part, or a part of its own.
 - `test/core.test.mjs` runs each def against the TypeScript it first replaced, on generated

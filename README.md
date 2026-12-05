@@ -26,6 +26,9 @@ history) to the public [Pomidium/wizardry-releases](https://github.com/Pomidium/
 by `.github/workflows/mirror.yml`, and the installer and the updater fetch from there. The
 workflow pushes with a deploy key held in this repo's `RELEASES_DEPLOY_KEY` secret.
 
+wizardry runs on Apple-silicon Macs and on Linux (ARM64 and x86-64). On any other machine the
+installer installs the last version that ran everywhere, and that install stays on it.
+
 It needs git. A machine with no Node.js gets one (22.x, from nodejs.org, checked against its
 checksum) inside `~/.wizardry/node`; one with a Node older than 22.19 is told to update it. It
 clones into `~/.wizardry/app`, builds, links `wizardry` into `~/.local/bin`, adds that folder to

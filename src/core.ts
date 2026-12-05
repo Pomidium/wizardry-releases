@@ -1,4 +1,19 @@
-import { many, program } from '../truss/ask.mjs'
+import { fileURLToPath } from 'node:url'
+import { TARGETS, many, program } from '../truss/ask.mjs'
+
+// wizardry's decisions are programs built for three kinds of machine. On any other there is
+// nothing to ask, so it says so and ends, before anything is asked. These words are the one
+// text of wizardry's that is not in Truss: where they are needed, no Truss program can run.
+if (!TARGETS[`${process.platform}-${process.arch}`]) {
+  const installer = fileURLToPath(new URL('../install.sh', import.meta.url))
+  process.stderr.write([
+    `wizardry now runs on Apple-silicon Macs and on Linux (ARM64 and x86-64) only: its core is built for those machines, and this one is ${process.platform} ${process.arch}.`,
+    `The last version that runs here stays available. To go back to it, and stay on it:`,
+    `  WIZARDRY_REF=everywhere sh "${installer}"`,
+    '',
+  ].join('\n'))
+  process.exit(1)
+}
 
 /**
  * wizardry's decisions, which are written in Truss: core/core/ (which plugins load, restarts,

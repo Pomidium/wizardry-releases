@@ -93,7 +93,7 @@ export function program(url, name, { kept = false } = {}) {
   }
   const run = (fields) => {
     const [answer] = runAll([fields])
-    if (answer === undefined) throw new Error(`${name}: ${fields[0]} was not answered`)
+    if (answer === undefined) throw new Error(`${name}: ${fields[0]} was not answered: its program (${shipped}) did not run or did not know the question`)
     return answer
   }
   const ask = (...fields) => {

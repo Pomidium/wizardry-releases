@@ -11,7 +11,8 @@
 #   WIZARDRY_HOME      where wizardry lives           (default: ~/.wizardry)
 #   WIZARDRY_BIN_DIR   where the command is linked   (default: ~/.local/bin)
 #   WIZARDRY_REPO      git URL or path to clone      (default: https://github.com/Pomidium/wizardry-releases.git)
-#   WIZARDRY_REF       branch or tag to install      (default: main)
+#   WIZARDRY_REF       branch or tag to install      (default: main; `everywhere` on a machine
+#                      the current wizardry does not run on: the last version that ran there)
 #   WIZARDRY_SKIP_RTK  set to 1 to leave rtk alone   (default: install rtk if it is missing)
 #   WIZARDRY_WITH_TOOLS set to 1 to also install jacobian and hillclimb for the defintire plugin,
 #                      inside WIZARDRY_HOME (about 650 MB with the Python they need; default: no)
@@ -30,8 +31,23 @@ PATH_AT_START="$PATH"
 say() { printf 'wizardry: %s\n' "$1"; }
 die() { printf 'wizardry: %s\n' "$1" >&2; exit 1; }
 
+# wizardry's core is built for three kinds of machine: Apple-silicon Macs, and Linux on ARM64
+# and x86-64. Any other gets the last version that ran everywhere, and stays on it: the updater
+# follows the ref an install was made from, and `everywhere` does not move.
+supported() {
+  case "$(uname -s) $(uname -m)" in
+    "Darwin arm64"|"Linux aarch64"|"Linux arm64"|"Linux x86_64") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # The whole script is in a function so a download cut off midway runs nothing.
 main() {
+  if ! supported && [ -z "${WIZARDRY_REF:-}" ]; then
+    say "wizardry now runs on Apple-silicon Macs and on Linux (ARM64 and x86-64) only: its core is built for those machines, and this one is $(uname -s) $(uname -m)."
+    say "installing the last version that runs here, which stays as it is (WIZARDRY_REF=everywhere)"
+    REF=everywhere
+  fi
   command -v git >/dev/null 2>&1 || die "git is required"
   # A machine with no Node.js gets one, inside wizardry's own directory. One that has an old
   # Node.js is told: putting a newer one in front of it could break what else uses it.
