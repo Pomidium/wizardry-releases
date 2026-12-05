@@ -356,63 +356,65 @@ Switch a default off with `plugin_unload` and `persist: true`; change one by put
 folder of the same name in `~/.wizardry/plugins/`.
  Sessions are stored in `~/.wizardry/sessions/`. Set `WIZARDRY_HOME` to move all of it.
 
-## The Bend core
+## The core, in Truss
 
-Since December 2026 wizardry is moving from Bend to [Truss](https://github.com/finiteloop/truss),
-part by part. The default plugins built here (`when`, `queue`, `division`, `defintire`) are in
-Truss; the core described in this section is still Bend, because Truss builds for Apple-silicon
-Macs and Linux only and the core runs wherever Node does.
+wizardry's own decisions, computations and texts are written in
+[Truss](https://github.com/finiteloop/truss), a language made for software that agents write,
+in four parts: [`core/core`](core/core/truss) (which plugins load at start and what switching one
+off or on writes down, what a restart carries over, what `focus` leaves in front of the agent,
+the standing prompt, where Pi is pointed and what comes over from its own setup),
+[`core/args`](core/args/truss) (how the command line is split between wizardry and Pi),
+[`core/look`](core/look/truss) (how calls and results are shown, and the wizard's cap, frame by
+frame) and [`core/keep`](core/keep/truss) (where an export goes and how a conversation reads in
+it, what `delete` may remove and when). The default plugins built here are in Truss too. The
+host around them stays TypeScript, because Pi, Cordis and plugins are JavaScript. (Until
+December 2026 all of this was written in Bend.)
 
-In the core, anything that can be written in Bend is written in Bend. wizardry's own decisions,
-computations and texts are in [Bend](https://bend-lang.com) in [`bend/core.bend`](bend/core.bend):
-which plugins load at start and what switching one off or on writes down, how the command line is
-split between wizardry and Pi, what a restart carries over, how calls and results are shown, what
-`focus` leaves in front of the agent, what `update` was asked for, where Pi is pointed and what
-comes over from its own setup, where an export goes and how a conversation reads in it, what
-`delete` may remove and when, and the wizard's cap, frame by frame. The host around them stays TypeScript, because Pi, Cordis and plugins are JavaScript.
+Each part is built to a small program for every machine Truss builds for: Apple-silicon Macs,
+and Linux on ARM64 and x86-64. Those are the machines wizardry runs on. The host asks a program
+a question and keeps the answer, so nothing is asked twice.
 
-[`LAWS.bend`](LAWS.bend) states what must hold of those decisions for every input, and
-[`PROOF.bend`](PROOF.bend) proves each law. Among them:
+Truss checks what a function promises as it builds, and refuses to build when a promise does
+not hold. What it checks here, each on the function that decides:
 
-- **Plugins.** A plugin switched off is never loaded, stays off at every start, and comes back when
-  switched on; switching one touches no other. A file in a plugin directory replaces the shipped
-  default of its name, and everything not switched off does load. What the session runs on is
-  never unloaded.
-- **Calls.** Every call is shown under the name of its plugin (`subagent_create` reads
-  "subagent create"), Pi's own tools keep theirs, and a title an action sets wins. An argument on
-  the title line never passes 72 characters, and a collapsed result accounts for every line.
-- **The command line.** Arguments that are not wizardry's reach Pi unchanged and in order; Pi always
-  starts with its own tools, extensions, skills, templates and context files off; a theme you ask
-  for is not overridden; a restart never resumes or opens a different session.
-- **Kept apart.** Pi's directory is inside wizardry's and Pi is pointed at it whatever the
-  environment says; Pi starts with theme discovery, MCP servers and project-local files off; of
-  Pi's own settings nothing but the ones named comes over, and never packages, extensions, skills,
-  prompt templates or themes; logins are never brought over onto a directory that is there.
-- **Export and delete.** A conversation is exported inside the export's folder. Nothing is deleted
-  without `--yes`, nor after an export that did not finish; what is deleted never includes your
-  home directory or the export; and deleting the old setup removes nothing that is wizardry's
-  directory, holds it, or is inside it.
-- **The agent's tools.** `focus` can never be put away, what is taken up is there afterwards, and
-  what is put away is gone. The standing prompt is the base prompt, and what the agent writes for
-  itself only ever comes after it.
-- **The caps.** Every frame is the same size as the plain cap, so nothing on screen moves when it
-  twinkles, and every piece is drawn in one of four theme colors.
+- **Plugins.** A plugin switched off is not loaded; a shipped default steps aside for a file of
+  its name; what the session runs on is never unloaded; a file whose name starts with `.` or
+  `_` is never a plugin.
+- **Calls.** A title an action sets wins and Pi's own tools keep their names; a collapsed
+  result accounts for every line.
+- **The command line.** A theme you ask for is not overridden; a restart carries no resume and
+  no other session along.
+- **Kept apart.** Logins are never brought over onto a directory that is there; an old install
+  is never moved over a directory that is there; a directory you named is the one used.
+- **Export and delete.** Nothing is deleted without `--yes`, nor after an export that did not
+  finish; what is deleted never includes your home directory or the export; and deleting the
+  old setup removes nothing that is wizardry's directory, holds it, or is inside it.
+- **The agent's tools.** `focus` can never be put away; an action that waits behind one nobody
+  registered is not put away; a first failure is told as it is.
+- **The caps.** Every piece is drawn in one of four theme colors; the cap rests once it has
+  scrolled away.
 
-`bend PROOF.bend` checks the proofs; `bend PROOF.bend --verdict` checks them again with a small
-kernel that has its own proof in Lean (it needs Lean 4.34: `elan toolchain install
-leanprover/lean4:v4.34.0`). A proof says a decision is right for every input. It does not reach
-Pi, Cordis, the file system or the updater's shell script: those are covered by the tests, which
-boot a real Cordis root and pin what wizardry counts on each library to do.
+Truss states what a function answers, not what it writes out, and not what holds of every item
+of a list it reads. So the rest of what used to be proven (that everything not switched off
+does load, that arguments reach Pi in order, that an argument on the title line never passes
+72 characters, that every frame of the cap is the same size) is tested on generated inputs
+instead, and every part was compared with the Bend it replaced on thousands of inputs before
+that was deleted. Neither reaches Pi, Cordis, the file system or the updater's shell script:
+those are covered by the tests, which boot a real Cordis root and pin what wizardry counts on
+each library to do.
 
-The compiled core is committed, so building wizardry does not need Bend. Changing a `.bend` file does:
-`npm run core` checks the proofs and recompiles it.
+The programs are committed, so building and running wizardry does not need Truss. Changing a
+`.truss` file does: `npm run truss` checks every part and builds its programs. One piece is
+still [Bend](https://bend-lang.com): reading the number a `defintire` command printed, which
+needs numbers with a fraction and Truss has whole numbers only.
 
 ## Develop
 
 ```
 npm install --ignore-scripts
 npm test          # builds, then runs test/*.test.mjs
-npm run core      # after editing a .bend file (needs bend)
+npm run truss     # after editing a .truss file (needs truss)
+npm run core      # after editing the one .bend file (needs bend), then the same
 npm link          # puts `wizardry` on PATH
 ```
 

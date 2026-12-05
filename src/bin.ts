@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { keepApart } from './apart.js'
 import { adoptOldName, boot, wizardryHome, restartArgs } from './boot.js'
 import { core } from './core.js'
@@ -15,7 +16,7 @@ async function run() {
   const argv = process.argv.slice(2)
   const first = argv[0]
 
-  // What the arguments mean is decided in Bend (bend/core.bend); this file acts on the answer.
+  // What the arguments mean is decided in Truss (core/); this file acts on the answer.
   const command = core.commandOf(first)
   if (command === 'Help') {
     process.stdout.write(core.help())
@@ -49,6 +50,9 @@ async function run() {
     return
   }
 
+  // What the core answered at the last start is read back: a start asks the same hundred
+  // things. Not for export and delete, above: they leave wizardry's directory as they say they do.
+  core.remember(join(wizardryHome(), 'answers'))
   const split = core.splitArgs(argv)
   if (!split) throw new Error('--plugin needs a name or path')
   const { extra, rest } = split
@@ -111,7 +115,7 @@ function restart(args: string[], handoff: Handoff) {
 /** `wizardry update`: update now. `wizardry update on|off`: the switch for automatic updates. */
 async function update(choice?: string) {
   const home = wizardryHome()
-  // What the word after `update` asks for is decided in Bend, as is what the switch then does.
+  // What the word after `update` asks for is decided in Truss, as is what the switch then does.
   const asked = core.updateAsked(choice)
   if (asked === 'Now') {
     process.exitCode = updateNow(APP_DIR, home)

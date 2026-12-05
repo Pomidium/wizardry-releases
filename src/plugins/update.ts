@@ -149,7 +149,7 @@ export function updateCommand(ctx: Context) {
     words: ['on', 'off'],
     async run(args, piCtx) {
       const plugins = ctx.root.get('plugins')!
-      // What the word after /update asks for is decided in Bend, as is what the switch then does.
+      // What the word after /update asks for is decided in Truss, as is what the switch then does.
       const asked = core.updateAsked(args)
       if (asked === 'Unclear') return piCtx.ui.notify('Usage: /update, /update on, /update off', 'warning')
       if (asked !== 'Now') {

@@ -1,41 +1,22 @@
-import bend from '../core/core.mjs'
 import { many, program } from '../truss/ask.mjs'
 
-/** The parts of the core that are written in Truss: the command line (core/args/), export and delete (core/keep/),
- * what the user sees (core/look/). Each answer is kept: the same question is asked at every redraw. */
+/**
+ * wizardry's decisions, which are written in Truss: core/core/ (which plugins load, restarts,
+ * the agent's own tools, the prompt, the directories and what is said of them), core/args/ (the
+ * command line), core/keep/ (export and delete) and core/look/ (what the user sees). Truss
+ * checks what must hold of each as it builds.
+ *
+ * This file is only the crossing: it turns arrays and optional values into the fields a program
+ * takes, asks, and turns the answer back. No decision is made here. Each answer is kept: the
+ * same things are asked at every redraw. The programs are built from core/<part>/truss by `npm
+ * run truss` and committed, so that an install without Truss still runs; `npm test` fails when
+ * one is stale.
+ */
+const main = program(new URL('../core/core/', import.meta.url), 'core', { kept: true })
 const args = program(new URL('../core/args/', import.meta.url), 'args', { kept: true })
 const keep = program(new URL('../core/keep/', import.meta.url), 'keep', { kept: true })
 const look = program(new URL('../core/look/', import.meta.url), 'look', { kept: true })
-/** The decisions of bend/core.bend that have moved (core/core/); the rest are still asked of `bend`. */
-const main = program(new URL('../core/core/', import.meta.url), 'core', { kept: true })
 const bit = (value: boolean) => (value ? 1 : 0)
-
-/**
- * wizardry's decisions, which are written in Bend (bend/core.bend) and proven against LAWS.bend,
- * and, part by part, in Truss (core/<part>/truss), which checks what must hold as it builds.
- *
- * This file is only the crossing: it turns arrays and optional values into the lists and
- * constructors Bend takes, calls the def, and turns the answer back. No decision is made here.
- * core/core.mjs is the compiled Bend, committed so that an install without Bend still builds;
- * `npm run core` regenerates it and `npm test` fails when it is stale.
- */
-
-type List<T> = { $: 'Nil' } | { $: 'Con'; head: T; tail: List<T> }
-type Maybe<T> = { $: 'None' } | { $: 'Some'; value: T }
-
-function list<T>(items: readonly T[]): List<T> {
-  let out: List<T> = { $: 'Nil' }
-  for (let i = items.length - 1; i >= 0; i--) out = { $: 'Con', head: items[i], tail: out }
-  return out
-}
-
-function array<T>(items: List<T>): T[] {
-  const out: T[] = []
-  for (let at = items; at.$ === 'Con'; at = at.tail) out.push(at.head)
-  return out
-}
-
-const maybe = <T>(value: T | undefined): Maybe<T> => (value === undefined ? { $: 'None' } : { $: 'Some', value })
 
 /** A plugin file found in a directory. */
 export interface Entry {
@@ -51,7 +32,8 @@ export type Asked = 'Now' | 'On' | 'Off' | 'Unclear'
 /** What the switch for automatic updates does to the `update` plugin. */
 export type Act = 'Loads' | 'Unloads' | 'Stays'
 
-const some = <T>(value: Maybe<T>): T | undefined => (value.$ === 'Some' ? value.value : undefined)
+/** Pairs as they are answered (a name, then what it is set to), as variables. */
+const vars = (items: readonly string[]): Var[] => items.reduce<Var[]>((out, item, i) => (i % 2 ? out : [...out, { name: item, value: items[i + 1] }]), [])
 
 /** A loaded plugin, as the header and the listings speak of it. */
 export interface Loaded {
@@ -112,49 +94,52 @@ export type Exported = 'Kept' | 'Failed' | 'Waived'
 export type Layout = { where: 'Beside' | 'Under'; room: number }
 
 export const core = {
+  /** Keep the answers in this folder from one start to the next, so that a start asks little twice. */
+  remember: (dir: string): void => { for (const part of [main, args, keep, look]) part.remember(dir) },
+
   /** Whether `x` is one of `xs`. */
   among: (xs: readonly string[], x: string): boolean => main.said('among', many(xs), x) === '1',
 
   /** wizardry's directory: the one the user named, else ~/.wizardry, unless only the old one is there. */
   homeOf: (chosen: string, oldChosen: string, home: string, old: string, hasHome: boolean, hasOld: boolean): string =>
-    bend.home_of(chosen, oldChosen, home, old, hasHome, hasOld),
+    main.said('home_of', chosen, oldChosen, home, old, bit(hasHome), bit(hasOld)),
   /** Whether an old ~/.izardry is moved to ~/.wizardry. */
-  adoptsHome: (named: boolean, hasHome: boolean, hasOld: boolean, oldIsLink: boolean): boolean => bend.adopts_home(named, hasHome, hasOld, oldIsLink),
+  adoptsHome: (named: boolean, hasHome: boolean, hasOld: boolean, oldIsLink: boolean): boolean => main.said('adopts_home', bit(named), bit(hasHome), bit(hasOld), bit(oldIsLink)) === '1',
   /** Whether a `wizardry` command is made beside an `izardry` one. */
-  adoptsCommand: (invoked: string, isLink: boolean, hasCommand: boolean): boolean => bend.adopts_command(invoked, isLink, hasCommand),
+  adoptsCommand: (invoked: string, isLink: boolean, hasCommand: boolean): boolean => main.said('adopts_command', invoked, bit(isLink), bit(hasCommand)) === '1',
   /** What the user is told after an old install was carried over, if anything moved. */
-  adopted: (home: boolean, command: boolean): string | undefined => some<string>(bend.adopted(home, command)),
+  adopted: (home: boolean, command: boolean): string | undefined => main.listed('adopted', bit(home), bit(command))[0],
   /** The two plugin directories, once when they are the same one. */
-  pluginDirs: (home: string, cwd: string): string[] => array(bend.plugin_dirs(home, cwd)),
+  pluginDirs: (home: string, cwd: string): string[] => main.listed('plugin_dirs', home, cwd),
   /** What `~/x` names under the home directory, if the source starts that way. */
-  underHome: (source: string): string | undefined => some<string>(bend.under_home(source)),
+  underHome: (source: string): string | undefined => main.listed('under_home', source)[0],
   /** Whether a source names a builtin. */
-  isBuiltinSource: (prefixed: boolean, builtin: boolean, exists: boolean): boolean => bend.is_builtin_source(prefixed, builtin, exists),
+  isBuiltinSource: (prefixed: boolean, builtin: boolean, exists: boolean): boolean => main.said('is_builtin_source', bit(prefixed), bit(builtin), bit(exists)) === '1',
   /** A plugin's state, as Cordis numbers it. */
-  stateName: (state: number): string => bend.state_name(state),
+  stateName: (state: number): string => main.said('state_name', state),
 
   /** What is said when something cannot be done. */
   said: {
-    alreadyLoaded: (name: string): string => bend.already_loaded(name),
-    notLoaded: (name: string): string => bend.not_loaded(name),
-    runsOnIt: (name: string, verb: string): string => bend.runs_on_it(name, verb),
-    noBuiltin: (name: string, builtins: readonly string[]): string => bend.no_builtin(name, list(builtins)),
-    noPluginAt: (path: string): string => bend.no_plugin_at(path),
-    noEntry: (path: string): string => bend.no_entry(path),
-    loadFailed: (source: string, why: string): string => bend.load_failed(source, why),
-    needsExecute: (name: string): string => bend.needs_execute(name),
-    alreadyRegistered: (name: string, owner: string): string => bend.already_registered(name, owner),
-    noAction: (name: string): string => bend.no_action(name),
-    actionGone: (name: string): string => bend.action_gone(name),
-    commandGone: (name: string): string => bend.command_gone(name),
-    noSuchActions: (names: readonly string[]): string => bend.no_such_actions(list(names)),
-    unloaded: (name: string): string => bend.unloaded_text(name),
-    noMap: (app: string): string => bend.no_map(app),
-    notACheckout: (app: string): string => bend.not_a_checkout(app),
-    rtkMissing: (configured: string | undefined): string => bend.rtk_missing(maybe(configured)),
-    gateAsks: (title: string): string => bend.gate_asks(title),
-    gateNoOne: (name: string): string => bend.gate_no_one(name),
-    gateDeclined: (name: string): string => bend.gate_declined(name),
+    alreadyLoaded: (name: string): string => main.said('already_loaded', name),
+    notLoaded: (name: string): string => main.said('not_loaded', name),
+    runsOnIt: (name: string, verb: string): string => main.said('runs_on_it', name, verb),
+    noBuiltin: (name: string, builtins: readonly string[]): string => main.said('no_builtin', name, many(builtins)),
+    noPluginAt: (path: string): string => main.said('no_plugin_at', path),
+    noEntry: (path: string): string => main.said('no_entry', path),
+    loadFailed: (source: string, why: string): string => main.said('load_failed', source, why),
+    needsExecute: (name: string): string => main.said('needs_execute', name),
+    alreadyRegistered: (name: string, owner: string): string => main.said('already_registered', name, owner),
+    noAction: (name: string): string => main.said('no_action', name),
+    actionGone: (name: string): string => main.said('action_gone', name),
+    commandGone: (name: string): string => main.said('command_gone', name),
+    noSuchActions: (names: readonly string[]): string => main.said('no_such_actions', many(names)),
+    unloaded: (name: string): string => main.said('unloaded_text', name),
+    noMap: (app: string): string => main.said('no_map', app),
+    notACheckout: (app: string): string => main.said('not_a_checkout', app),
+    rtkMissing: (configured: string | undefined): string => main.said('rtk_missing', bit(configured !== undefined), configured ?? ''),
+    gateAsks: (title: string): string => main.said('gate_asks', title),
+    gateNoOne: (name: string): string => main.said('gate_no_one', name),
+    gateDeclined: (name: string): string => main.said('gate_declined', name),
   },
 
   /** The usage text. */
@@ -171,46 +156,46 @@ export const core = {
   saidOf: (messages: readonly string[], files: readonly string[]): string[] => args.listed('said_of', many(messages), many(files)),
 
   /** Whether a session starts again on new code now. */
-  restartsNow: (wanted: boolean, attached: boolean, tui: boolean, idle: boolean): boolean => bend.restarts_now(wanted, attached, tui, idle),
+  restartsNow: (wanted: boolean, attached: boolean, tui: boolean, idle: boolean): boolean => main.said('restarts_now', bit(wanted), bit(attached), bit(tui), bit(idle)) === '1',
   /** Whether a tool declared again stays put away. */
   /** How many times in a row a call has failed, after this outcome. */
-  failsAfter: (failed: boolean, before: number): number => bend.fails_after(failed, before),
+  failsAfter: (failed: boolean, before: number): number => Number(main.said('fails_after', bit(failed), before)),
   /** A failure as the agent reads it: from the second in a row, with a word to change the approach. */
-  walled: (fails: number, said: string): string => bend.walled(fails, said),
-  fsDescribe: (name: string, pi: string): string => bend.fs_describe(name, pi),
+  walled: (fails: number, said: string): string => main.said('walled', fails, said),
+  fsDescribe: (name: string, pi: string): string => main.said('fs_describe', name, pi),
   /** Whether a tool is in front of the agent once it has been declared (again). */
-  inFront: (bound: boolean, known: boolean, active: boolean, returned: boolean, waits: boolean): boolean => bend.in_front(bound, known, active, returned, waits),
+  inFront: (bound: boolean, known: boolean, active: boolean, returned: boolean, waits: boolean): boolean => main.said('in_front', bit(bound), bit(known), bit(active), bit(returned), bit(waits)) === '1',
   /** The actions put away because the one each waits behind (`after`) has not been called. */
   waiting: (actions: readonly { name: string; after?: string }[], called: readonly string[]): string[] =>
-    array(bend.waiting(list(actions.map((action) => ({ $: 'Waits', name: action.name, behind: action.after ?? '' }))), list(actions.map((action) => action.name)), list(called))),
+    main.listed('waiting', actions.length, actions.map((action) => [action.name, action.after ?? '']), many(actions.map((action) => action.name)), many(called)),
   /** The standing instructions a session carries: the last the agent wrote on this branch. */
-  lastIdentity: (written: readonly string[]): string => bend.last_identity(list(written)),
+  lastIdentity: (written: readonly string[]): string => main.said('last_identity', many(written)),
   /** What `become` keeps of what it was given. */
-  tidy: (identity: string): string => bend.tidy(identity),
-  becomeSaid: (identity: string): string => bend.become_said(identity),
+  tidy: (identity: string): string => main.said('tidy', identity),
+  becomeSaid: (identity: string): string => main.said('become_said', identity),
   /** The words offered after a slash command: those that start with what was typed. */
-  completions: (words: readonly string[], typed: string): string[] => array(bend.completions(list(words), typed)),
+  completions: (words: readonly string[], typed: string): string[] => main.listed('completions', many(words), typed),
   /** The day of an ISO time. */
-  day: (iso: string): string => bend.day(iso),
-  focusSaid: (active: readonly string[], away: readonly string[]): string => bend.focus_said(list(active), list(away)),
+  day: (iso: string): string => main.said('day', iso),
+  focusSaid: (active: readonly string[], away: readonly string[]): string => main.said('focus_said', many(active), many(away)),
   /** The thinking levels the agent may set. */
-  thinkLevels: (): string[] => array(bend.think_levels()),
-  thinkDescribe: (): string => bend.think_describe(),
-  thinkSaid: (level: string): string => bend.think_said(level),
+  thinkLevels: (): string[] => main.listed('think_levels'),
+  thinkDescribe: (): string => main.said('think_describe'),
+  thinkSaid: (level: string): string => main.said('think_said', level),
 
   /** Whether a checkout is the installer's own or one someone works in. */
-  kindOf: (managed: boolean): 'install' | 'clone' => bend.kind_of(managed),
+  kindOf: (managed: boolean): 'install' | 'clone' => main.said('kind_of', bit(managed)) as 'install' | 'clone',
   /** What a session says once it is back on new code. */
-  carriedOn: (what?: string): string => bend.carried_on(maybe(what)),
-  updateSaid: (line: string): string => bend.update_said(line),
+  carriedOn: (what?: string): string => main.said('carried_on', bit(what !== undefined), what ?? ''),
+  updateSaid: (line: string): string => main.said('update_said', line),
 
   /** The command rtk would run in place of `command`, if `rtk rewrite` gave one. */
-  rtkTakes: (code: number, out: string, command: string): string | undefined => some<string>(bend.rtk_takes(code, out, command)),
+  rtkTakes: (code: number, out: string, command: string): string | undefined => main.listed('rtk_takes', code, out, command)[0],
   /** Where rtk is looked for. */
-  rtkPlaces: (configured: string | undefined, dirs: readonly string[], home: string): string[] => array(bend.rtk_places(maybe(configured), list(dirs), home)),
+  rtkPlaces: (configured: string | undefined, dirs: readonly string[], home: string): string[] => main.listed('rtk_places', bit(configured !== undefined), configured ?? '', many(dirs), home),
   /** The actions gate asks about unless told otherwise. */
-  gated: (): string[] => array(bend.gated()),
-  gateSummary: (params: string): string => bend.gate_summary(params),
+  gated: (): string[] => main.listed('gated'),
+  gateSummary: (params: string): string => main.said('gate_summary', params),
 
   /** Items of these widths on as few lines as `width` allows: how many go on each line. */
   pack: (widths: readonly number[], sep: number, width: number): number[] => look.listed('pack', many(widths), sep, Math.max(0, width)).map(Number),
@@ -235,7 +220,7 @@ export const core = {
   pluginLine: (plugins: readonly Loaded[]): string => look.said('plugin_line', loaded(plugins)),
   indented: (rows: readonly string[]): string[] => look.listed('indented', many(rows)),
   /** What `cordis_inspect` answers. */
-  inspectText: (lines: readonly string[], idle: readonly string[]): string => bend.inspect_text(list(lines), list(idle)),
+  inspectText: (lines: readonly string[], idle: readonly string[]): string => main.said('inspect_text', many(lines), many(idle)),
 
   /** `xs` without the names in `bad`. */
   without: (xs: readonly string[], bad: readonly string[]): string[] => main.listed('without', many(xs), many(bad)),
@@ -336,27 +321,27 @@ export const core = {
   described: (description: string, notes: readonly string[]): string => main.said('described', description, many(notes)),
 
   /** The whole standing prompt. */
-  basePrompt: (cwd: string, date: string): string => bend.base_prompt(cwd, date),
+  basePrompt: (cwd: string, date: string): string => main.said('base_prompt', cwd, date),
   /** The standing prompt with what the agent wrote for itself. */
-  systemPrompt: (base: string, identity: string): string => bend.system_prompt(base, identity),
+  systemPrompt: (base: string, identity: string): string => main.said('system_prompt', base, identity),
 
   /** Where Pi keeps its logins and settings when wizardry runs it: inside wizardry's own directory. */
-  ownPi: (home: string): string => bend.own_pi(home),
+  ownPi: (home: string): string => main.said('own_pi', home),
   /** Where the Pi installed on this machine keeps its own, given what PI_CODING_AGENT_DIR said. */
-  oldPi: (named: string, userhome: string): string => bend.old_pi(named, userhome),
+  oldPi: (named: string, userhome: string): string => main.said('old_pi', named, userhome),
   /** What wizardry sets in the environment for Pi. */
-  piEnv: (home: string): Var[] => array<Var>(bend.pi_env(home)).map(({ name, value }) => ({ name, value })),
+  piEnv: (home: string): Var[] => vars(main.listed('pi_env', home)),
   /** What it takes out of it. */
-  piEnvCleared: (): string[] => array(bend.pi_env_cleared()),
+  piEnvCleared: (): string[] => main.listed('pi_env_cleared'),
   /** Every variable it changes; a command the agent runs sees each as it was. */
-  piEnvTouched: (): string[] => array(bend.pi_env_touched()),
+  piEnvTouched: (): string[] => main.listed('pi_env_touched'),
   /** The files brought over from Pi's own directory, once. */
-  broughtFiles: (): string[] => array(bend.brought_files()),
+  broughtFiles: (): string[] => main.listed('brought_files'),
   /** Of the settings Pi's own setup holds, the ones brought over. */
-  settingsBrought: (keys: readonly string[]): string[] => array(bend.settings_brought(list(keys))),
+  settingsBrought: (keys: readonly string[]): string[] => main.listed('settings_brought', many(keys)),
   /** Whether logins are brought over now. */
-  brings: (hasOwn: boolean, hasOld: boolean, old: string, own: string): boolean => bend.brings(hasOwn, hasOld, old, own),
-  broughtSaid: (files: readonly string[], own: string, old: string): string => bend.brought_said(list(files), own, old),
+  brings: (hasOwn: boolean, hasOld: boolean, old: string, own: string): boolean => main.said('brings', bit(hasOwn), bit(hasOld), old, own) === '1',
+  broughtSaid: (files: readonly string[], own: string, old: string): string => main.said('brought_said', many(files), own, old),
 
   /** Where conversations are kept. */
   sessionsDir: (home: string): string => keep.said('sessions_dir', home),
@@ -421,13 +406,13 @@ export const core = {
 
   /** What /default writes to Pi's settings: this session's model and thinking level. */
   defaultSettings: (provider: string, model: string, thinking: string): Var[] =>
-    array<Var>(bend.default_settings(provider, model, thinking)).map(({ name, value }) => ({ name, value })),
+    vars(main.listed('default_settings', provider, model, thinking)),
   /** Of what would load at a start, what is switched off when the plugins loaded now become the default. */
-  keptOff: (wouldLoad: readonly string[], loaded: readonly string[]): string[] => array(bend.kept_off(list(wouldLoad), list(loaded))),
-  defaultSaid: (model: string, thinking: string, plugins: readonly string[]): string => bend.default_said(model, thinking, list(plugins)),
+  keptOff: (wouldLoad: readonly string[], loaded: readonly string[]): string[] => main.listed('without', many(wouldLoad), many(loaded)),
+  defaultSaid: (model: string, thinking: string, plugins: readonly string[]): string => main.said('default_said', model, thinking, many(plugins)),
 
   /** What a plugin's text in the standing prompt comes to: nothing unless the owner named the plugin. */
-  thoughtOf: (owner: string, text: string): string => bend.thought_of(owner, text),
+  thoughtOf: (owner: string, text: string): string => main.said('thought_of', owner, text),
   /** The base prompt with a plugin's thought after it. */
-  minded: (base: string, thought: string): string => bend.minded(base, thought),
+  minded: (base: string, thought: string): string => main.said('minded', base, thought),
 }

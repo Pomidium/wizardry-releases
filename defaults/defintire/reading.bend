@@ -8,7 +8,14 @@
 # `npm run core` in wizardry checks the proof and compiles this file to core.mjs.
 
 import Base
-import ../../bend/core.bend as C
+
+# The last of the lines that has anything on it, or `best` when none has.
+def last_said(lines: List<&2, String>, +best: String) -> String:
+  match lines:
+    case Nil{}:
+      best
+    case Con{+h, t}:
+      last_said(t, Bool.pick(String, String.is_empty(h), best, h))
 
 # From a reading to where it stands
 # ---------------------------------
@@ -53,4 +60,4 @@ def first_real(words: List<&2, String>) -> Maybe<&2, F32>:
 # What a verifier measured: the first number on the last line it printed (`wc -c file` prints
 # the count and then the name).
 def reading(out: String) -> Maybe<&2, F32>:
-  first_real(String.split(String.trim(C.last_said(String.lines(out), "")), ' '))
+  first_real(String.split(String.trim(last_said(String.lines(out), "")), ' '))

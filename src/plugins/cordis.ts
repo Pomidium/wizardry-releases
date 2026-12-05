@@ -30,7 +30,7 @@ export function defaultCommand(ctx: Context) {
       try {
         settings = JSON.parse(readFileSync(file, 'utf8'))
       } catch {}
-      // Which settings are written is decided in Bend: only what this session has.
+      // Which settings are written is decided in Truss: only what this session has.
       for (const { name, value } of core.defaultSettings(model?.provider ?? '', model?.id ?? '', thinking)) settings[name] = value
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`)

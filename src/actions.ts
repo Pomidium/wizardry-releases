@@ -184,7 +184,7 @@ export class Actions extends Service {
       return result
     } catch (error: any) {
       this.ctx.root.emit('action/after', action, params, { error })
-      // What a repeated failure says is decided in Bend: nothing more the first time (LAWS.bend, a_first_failure_says_nothing).
+      // What a repeated failure says is decided in Truss: nothing more the first time (a_first_failure_says_nothing).
       const fails = core.failsAfter(true, this.fails.get(key) ?? 0)
       if (this.fails.size > 500) this.fails.clear()
       this.fails.set(key, fails)

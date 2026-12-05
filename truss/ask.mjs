@@ -17,7 +17,8 @@
 
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,25 +29,31 @@ export const TARGETS = { 'darwin-arm64': 'aarch64-apple-darwin', 'linux-arm64': 
 const field = (value) => { const bytes = Buffer.from(String(value), 'utf8'); return [Buffer.from(`${bytes.length}\n`), bytes] }
 
 /**
- * A copy of a program that is this process's own, made when the process starts.
+ * A program as this process holds it: a link of its own to the file as it was when the process
+ * started, gone when the process ends.
  *
  * An update replaces the programs on disk while sessions are open. The code a session has loaded
  * and the programs it asks must be of one version: a session that asked a newer program in an
- * older way could not make a single tool call until it was started again (that happened). So a
- * process asks only its own copies, and moves to the new ones when it restarts onto the new code.
+ * older way could not make a single tool call until it was started again (that happened). An
+ * update puts a new file where the old one was and leaves the old one to whoever still holds a
+ * link to it, so a process asks through its own link, and moves to the new programs when it
+ * restarts onto the new code. A link and not a copy: macOS checks a file it has not run before,
+ * which costs a tenth of a second for each copy at every start.
  */
 let own
 function held(file, name) {
+  const mine = `${name}-${process.pid}-${Math.random().toString(36).slice(2)}`
   try {
     if (!own) {
       own = mkdtempSync(join(tmpdir(), 'wizardry-truss-'))
       process.on('exit', () => { try { rmSync(own, { recursive: true, force: true }) } catch {} })
     }
-    const copy = join(own, `${name}-${Math.random().toString(36).slice(2)}`)
-    copyFileSync(file, copy)
-    chmodSync(copy, 0o755)
-    return copy
-  } catch { return file }
+    const link = join(own, mine)
+    linkSync(file, link)
+    return link
+  } catch {}
+  // The temporary folder is on another disk: a link cannot reach across. Asked where it stands.
+  return file
 }
 
 /** A list as it is sent: how many, then each. */
@@ -121,7 +128,50 @@ export function program(url, name, { kept = false } = {}) {
     if (!fresh.length) return
     runAll(fresh.map(([, fields]) => fields)).forEach((answer, i) => { if (answer !== undefined) answers.set(fresh[i][0], answer) })
   }
-  let runs = false
-  try { runs = existsSync(file) && said('ready') === name } catch {}
-  return { runs, said, listed, parted, ahead }
+  /**
+   * Keep the answers in `dir` from one start to the next. A program answers the same question
+   * the same way, so what was asked at the last start, or drawn in the last session, is not
+   * asked again: the answers are read back, and written when the process ends. They are kept
+   * under the program's own digest, so a new program starts with none. Short answers only, and
+   * no more than a megabyte of them, the newest first.
+   */
+  const remember = (dir) => {
+    if (!kept) return
+    let store
+    try { store = join(dir, `${name}-${createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 16)}.json`) } catch { return }
+    let had = 0
+    try {
+      for (const [key, answer] of Object.entries(JSON.parse(readFileSync(store, 'utf8')))) {
+        if (!answers.has(key)) answers.set(key, Buffer.from(answer, 'base64'))
+      }
+      had = answers.size
+    } catch {}
+    process.on('exit', () => {
+      if (answers.size === had) return
+      try {
+        const out = {}
+        let room = 1 << 20
+        for (const [key, answer] of [...answers].reverse()) {
+          if (answer.length > 2048 || key.length > 4096) continue
+          room -= key.length + answer.length
+          if (room < 0) break
+          out[key] = answer.toString('base64')
+        }
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(`${store}.${process.pid}`, JSON.stringify(out), { mode: 0o600 })
+        renameSync(`${store}.${process.pid}`, store)
+        // What an older program answered is of no use to anyone.
+        for (const other of readdirSync(dir)) if (other.startsWith(`${name}-`) && join(dir, other) !== store) rmSync(join(dir, other), { force: true })
+      } catch {}
+    })
+  }
+  // Asked when someone wants to know, and once: the core never does, it cannot stay out of the way.
+  let answers_ready
+  const ready = () => {
+    if (answers_ready === undefined) {
+      try { answers_ready = existsSync(file) && run(['ready']).toString('utf8') === name } catch { answers_ready = false }
+    }
+    return answers_ready
+  }
+  return { get runs() { return ready() }, said, listed, parted, ahead, remember }
 }

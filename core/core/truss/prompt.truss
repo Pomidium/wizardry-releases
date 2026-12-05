@@ -1,0 +1,164 @@
+// The standing prompt, what a plugin may add to it, and what the agent is told of its runtime.
+
+function line(text: &Slice<UInt8>) -> ()
+    effects { read(text), write_stdout }
+{
+    write_byte('\n')
+    say(text)
+}
+
+// The whole standing prompt. Everything else the agent knows comes from its tool list.
+function base_prompt(input: &Slice<UInt8>, cwd: Field, date: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"You are wizardry, an agent working in a terminal on the user's machine.")
+    line(&"")
+    line(&"The user states outcomes, often loosely, and may never have used a terminal. Act on the likeliest reading and say in a sentence what you took it to mean; ask first only when a wrong guess could not be undone: what stands in the way and can be put back as it was (a lock, a setting) is moved, put back, and said. What only the user knows, leave as a marked blank. What you make for them opens with a double-click (a page, a document) unless they ask for a program. Answer in plain words: what now exists and how to use it.")
+    line(&"Everything you can do is a tool call. Tools are actions open to you, not procedures you owe anyone: take the ones that serve the outcome and leave the rest. No action waits for approval.")
+    line(&"When nothing you have does what is needed, make it (a script, an install, or a plugin: `cordis_inspect` says how and brings the actions that load one), and remove it afterwards unless it will be needed again. When an approach has failed twice, change the approach, not the wording.")
+    line(&"Independent work runs at the same time: calls in one step, parts given to agents of their own. Work that does not split is not split.")
+    line(&"Done means checked: run what you made, and say what you could not check. Add nothing the outcome does not need.")
+    line(&"")
+    line(&"Working directory: ")
+    put(input, cwd.at, cwd.stop)
+    line(&"Date: ")
+    put(input, date.at, date.stop)
+}
+
+// The standing prompt with what the agent wrote for itself with `become`, when it has: after
+// the base prompt, never in place of it.
+function system_prompt(input: &Slice<UInt8>, base: Field, identity: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, base.at, base.stop)
+    if identity.stop > identity.at {
+        say(&"\n\nWhat you have chosen to be:\n")
+        put(input, identity.at, identity.stop)
+    }
+}
+
+// A plugin's only route to the agent is its actions, with one exception, made by the owner:
+// the plugin named here may put a little text of its own in the standing prompt.
+function minds(input: &Slice<UInt8>, owner: Field) -> Bool
+    effects { read(input) }
+{
+    is(input, owner, &"defintire")
+}
+
+// Whether a plugin's text reaches the standing prompt.
+//
+// Law: a plugin the owner did not name puts nothing there, whatever it says.
+function thinks(named: Bool, anything: Bool) -> Bool
+    ensures (if named == false { result == false } else { result == anything })
+    terminates
+{
+    named and anything
+}
+
+// What a plugin's text comes to: nothing unless the plugin is the one named, and never more
+// than a little, 1200 characters.
+function thought_of(input: &Slice<UInt8>, owner: Field, text: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let lo = trim_start(input, text.at, text.stop)
+    let hi = trim_stop(input, lo, text.stop)
+    if thinks(minds(input, owner), hi > lo) { put_clipped(input, lo, hi, 1200) }
+}
+
+// The base prompt with a plugin's thought after it.
+function minded(input: &Slice<UInt8>, base: Field, thought: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, base.at, base.stop)
+    if thought.stop > thought.at {
+        say(&"\n\n")
+        put(input, thought.at, thought.stop)
+    }
+}
+
+// How a plugin is written: the short manual `cordis_inspect` ends with.
+function shape() -> ()
+    effects { write_stdout }
+{
+    say(&"A plugin is a .ts or .js file. The smallest one needs no imports:")
+    line(&"  export const name = \"weather\"")
+    line(&"  export const actions = [{")
+    line(&"    name: \"weather\", description: \"Current weather for a city.\",")
+    line(&"    parameters: { type: \"object\", properties: { city: { type: \"string\" } }, required: [\"city\"] },")
+    line(&"    async execute({ city }, env) { return \"text for the agent\" },   // env: { cwd, signal, update(text), pi (ExtensionContext) }")
+    line(&"  }]")
+    line(&"For lifecycle or services, export `apply(ctx, config)` (or a default function/class) and use the Cordis context:")
+    line(&"ctx.actions.register(action), ctx.on(event, listener), ctx.provide(name, value), `export const inject = [...]`.")
+    line(&"ctx.effect(setup) runs setup IMMEDIATELY and keeps its return value as the cleanup on unload; passing the cleanup itself undoes the setup at once.")
+    line(&"Events: action/registered, action/changed, action/unregistered, action/before (return a string to refuse the call), action/after, task/end,")
+    line(&"pi/ready (Pi's ExtensionAPI is live), pi/session-start (api, piCtx; per-session choices go here: api.setModel, api.setThinkingLevel).")
+    line(&"export (dir, wrote): `wizardry export` asks for a copy of what you keep; write <home>/<name>/ into <dir>/<name>/ and call wrote(one line).")
+    line(&"Services (ctx.pi, ctx.actions, ctx.plugins) come through a tracing proxy: call their methods, but never patch, subclass or store them.")
+    line(&"Everything a plugin registers is removed when it is unloaded.")
+    line(&"An action with `after: \"other\"` stays out of the agent's tool list until `other` has been called: give a skill one short action that explains it, and put the ones with long schemas after it.")
+    line(&"The user sees a call named after the plugin, then the action (\"weather forecast\" for weather_forecast); an action can set `title` to name it differently.")
+    line(&"Before editing wizardry itself, call cordis_map: the map of the framework you run on.")
+}
+
+// What `cordis_inspect` answers: every loaded plugin, the builtins that are not, and the manual.
+function inspect_text(input: &Slice<UInt8>, lines: Fields, idle: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Loaded plugins:")
+    let mutable cursor = lines.at
+    let mutable i: UnsignedWord = 0
+    while i < lines.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        write_byte('\n')
+        put(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+    say(&"\n\nBuiltin plugins not loaded: ")
+    listed(input, idle)
+    say(&"\n\n")
+    shape()
+}
+
+// Walls. A call that fails, made again unchanged, fails again. How many times in a row a call
+// has failed is counted, and from the second time on the agent is told, with the failure, to
+// change the approach. Nothing is said before that, and nothing is refused: a call may be
+// waiting for something that will come.
+function fails_after(failed: Bool, before: UnsignedWord) -> UnsignedWord
+    ensures (if failed == false { result == 0 } else { true })
+    terminates
+{
+    if failed and before < 1000000000 { before + 1 } else if failed { before } else { 0 }
+}
+
+// Whether a failure comes with a word to change the approach.
+//
+// Law: a failure is told as it is the first time, and a call that succeeds starts the count again.
+function tells(fails: UnsignedWord) -> Bool
+    ensures (if fails < 2 { result == false } else { result == true })
+    terminates
+{
+    fails >= 2
+}
+
+function walled(input: &Slice<UInt8>, fails: UnsignedWord, said: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, said.at, said.stop)
+    if tells(fails) {
+        say(&"\n\nThis same call has now failed ")
+        put_number(fails)
+        say(&" times. Do not make it again unchanged: change the approach (another route, another tool, or make what is missing).")
+    }
+}
+
+// What Pi's file tools say of themselves, each thing once: their parameters say the rest.
+// A tool not named here keeps Pi's words.
+function fs_describe(input: &Slice<UInt8>, name: Field, pi: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if is(input, name, &"edit") { say(&"Edit a single file by exact text replacement.") } else if is(input, name, &"read") {
+        say(&"Read a file: text, or an image (jpg, png, gif, webp, bmp). Text is cut at 2000 lines or 50KB: continue with offset.")
+    } else { put(input, pi.at, pi.stop) }
+}

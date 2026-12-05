@@ -75,7 +75,7 @@ export class Plugins extends Service {
   /** Make the loaded set match a snapshot: unload what it lacks, load what it has. Returns failures. */
   async restore(snapshot: { name: string; source: string; config?: unknown }[], cwd: string) {
     const failures: string[] = []
-    // Which go is decided in Bend, where it is proven that what the session runs on stays.
+    // Which go is decided in Truss, where it is checked or tested that what the session runs on stays.
     for (const name of core.restoreUnloads([...this.records.keys()], snapshot.map((entry) => entry.name))) await this.unload(name)
     for (const entry of snapshot) {
       if (this.records.has(entry.name)) continue
@@ -114,7 +114,7 @@ export class Plugins extends Service {
       throw error
     }
     if (options.persist) {
-      // What is written down is decided in Bend, where it is proven that a plugin switched off
+      // What is written down is decided in Truss, where it is checked or tested that a plugin switched off
       // stays off at the next boot, one switched back on comes back, and no other is touched.
       this.save((saved) => {
         saved.disabled = core.switchedOn(saved.disabled, plugin.name)
@@ -159,7 +159,7 @@ export class Plugins extends Service {
     const names = loaded.map((record) => record.name)
     const wouldLoad = [...this.defaults, ...this.shipped().map((entry) => entry.name), ...this.found().map((entry) => entry.name)]
     this.save((saved) => {
-      // What is switched off is decided in Bend, where it is proven that nothing loaded now is.
+      // What is switched off is decided in Truss, where it is checked or tested that nothing loaded now is.
       saved.disabled = core.keptOff(wouldLoad, names)
       saved.load = loaded
         .filter((record) => core.remembered(record.source.startsWith('builtin:'), this.isDefault(record.name)))
@@ -189,7 +189,7 @@ export class Plugins extends Service {
     for (const name of core.builtinsAtBoot(defaults, saved.disabled)) await attempt(`builtin:${name}`)
     const found = this.found()
     const shipped = this.shipped()
-    // Which of them load is decided in Bend, where it is proven (LAWS.bend) that a shipped default
+    // Which of them load is decided in Truss, where it is checked or tested that a shipped default
     // steps aside for a file of the same name in a plugin directory, which is how a user changes
     // one without touching wizardry, and that nothing switched off is loaded.
     for (const entry of core.plan(shipped, found, saved.disabled)) await attempt(entry.path)
@@ -230,7 +230,7 @@ export class Plugins extends Service {
   private saved(): Saved {
     try {
       const data = JSON.parse(readFileSync(this.file, 'utf8'))
-      // Names only: what is switched off is decided in Bend, which takes text.
+      // Names only: what is switched off is decided in Truss, which takes text.
       const disabled = Array.isArray(data.disabled) ? data.disabled.filter((name: unknown) => typeof name === 'string') : []
       return { load: Array.isArray(data.load) ? data.load : [], disabled }
     } catch {

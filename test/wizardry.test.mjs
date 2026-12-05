@@ -804,7 +804,8 @@ test('export copies every conversation and memory to a folder of its own, and ne
 test('delete says what would go and removes nothing until --yes; then it exports first, and removes only what was named', () => {
   const { user, pi, home, run } = machine()
   run(['plugins'])
-  const all = () => [...tree(user)]
+  // The answers the core keeps from one start to the next are its own to write: not what is looked at here.
+  const all = () => tree(user).filter((file) => !file.startsWith(join('.wizardry', 'answers')))
   const whole = all()
 
   // Asking is safe.

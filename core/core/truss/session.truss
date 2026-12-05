@@ -1,0 +1,151 @@
+// The session: when it starts again, which actions wait, what `become`, `focus` and `think`
+// say, and rtk and gate.
+
+// Whether a session starts again on new code now.
+//
+// Law: never while the agent is working, and only an interactive one ever does.
+function restarts_now(wanted: Bool, attached: Bool, tui: Bool, idle: Bool) -> Bool
+    ensures (if idle == false or tui == false { result == false } else { true })
+    terminates
+{
+    wanted and attached and tui and idle
+}
+
+// An action may name another it waits behind (`after`): it is not in front of the agent until
+// that one has been called. Whether it is still put away: the one it waits behind is there to
+// be called (`registered`), and has not been.
+//
+// Laws: nothing is out of the agent's reach, so an action that waits behind one nobody
+// registered is not put away; and calling an action brings what waited behind it in front.
+function waits(registered: Bool, called: Bool) -> Bool
+    ensures (if registered == false or called { result == false } else { result == true })
+    terminates
+{
+    registered and called == false
+}
+
+// The actions put away, of the `n` from `at` (each its name and what it waits behind), given
+// the names registered and the ones called this session.
+function waiting(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let name = field(input, cursor)
+        let behind = field(input, name.stop)
+        if name.ok == false or behind.ok == false { return }
+        cursor = behind.stop
+        i = i + 1
+    }
+    let names = fields(input, cursor)
+    let called = fields(input, names.stop)
+    if names.ok == false or called.ok == false { return }
+    cursor = at
+    i = 0
+    while i < n {
+        let name = field(input, cursor)
+        let behind = field(input, name.stop)
+        if name.ok == false or behind.ok == false { return }
+        if waits(among(input, names, behind), among(input, called, behind)) { put_field(input, name.at, name.stop) }
+        cursor = behind.stop
+        i = i + 1
+    }
+}
+
+// Whether a tool is in front of the agent once it has been declared (again). One Pi has not
+// seen, or one that comes back after its plugin was unloaded, is in front unless it waits. One
+// Pi knows stays as it was: the agent may have put it away with `focus`, or taken it up.
+//
+// Law: a plugin loaded again has its actions in front of the agent, as `plugin_load` says.
+function in_front(bound: Bool, known: Bool, active: Bool, returned: Bool, waits: Bool) -> Bool
+    ensures (if returned and waits == false { result == true } else { true })
+    terminates
+{
+    if bound == false { return true }
+    if known == false or returned { waits == false } else { active }
+}
+
+// The words offered after a slash command: those that start with what was typed.
+function completions(input: &Slice<UInt8>, words: Fields, typed: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let lo = trim_start(input, typed.at, typed.stop)
+    let hi = trim_stop(input, lo, typed.stop)
+    let mutable cursor = words.at
+    let mutable i: UnsignedWord = 0
+    while i < words.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if it.stop - it.at >= hi - lo and same(input, Field { ok: true, at: it.at, stop: it.at + (hi - lo) }, Field { ok: true, at: lo, stop: hi }) {
+            put_field(input, it.at, it.stop)
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+function focus_said(input: &Slice<UInt8>, active: Fields, away: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"In front of you: ")
+    put_joined(input, active, &", ")
+    say(&"\nPut away: ")
+    listed(input, away)
+}
+
+// The thinking levels the agent may set.
+function think_levels() -> ()
+    effects { write_stdout }
+{
+    put_word(&"off")
+    put_word(&"minimal")
+    put_word(&"low")
+    put_word(&"medium")
+    put_word(&"high")
+    put_word(&"xhigh")
+    put_word(&"max")
+}
+
+// Whether rtk has a command to run in place of the one given: `rtk rewrite` ended with 0 or 3
+// and printed something other than the command itself.
+//
+// Law: rtk changes a command only when `rtk rewrite` ended with 0 or 3.
+function rtk_takes(code: UnsignedWord, printed: Bool, differs: Bool) -> Bool
+    ensures (if code != 0 and code != 3 { result == false } else { true })
+    terminates
+{
+    (code == 0 or code == 3) and printed and differs
+}
+
+// Where rtk is looked for: where the user said, or else on PATH and then where it usually installs.
+function rtk_places(input: &Slice<UInt8>, named: Bool, file: Field, dirs: Fields, home: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if named { put_field(input, file.at, file.stop); return }
+    let mutable cursor = dirs.at
+    let mutable i: UnsignedWord = 0
+    while i < dirs.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if it.stop > it.at { put_in_dir(input, it, &"rtk") }
+        cursor = it.stop
+        i = i + 1
+    }
+    put_word(&"/opt/homebrew/bin/rtk")
+    put_word(&"/usr/local/bin/rtk")
+    put_in_dir(input, home, &".cargo/bin/rtk")
+    put_in_dir(input, home, &".local/bin/rtk")
+}
+
+// The actions gate asks about unless told otherwise.
+function gated() -> ()
+    effects { write_stdout }
+{
+    put_word(&"bash")
+    put_word(&"write")
+    put_word(&"edit")
+    put_word(&"plugin_load")
+    put_word(&"plugin_unload")
+    put_word(&"plugin_reload")
+}

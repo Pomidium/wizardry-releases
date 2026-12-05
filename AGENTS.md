@@ -6,7 +6,7 @@ every fact in it was once learned the expensive way.
 Note: wizardry runs Pi with `--no-context-files`, so sessions never see this file on their own —
 inside a session, retrieve it with the `cordis_map` action, which reads the AGENTS.md shipped next
 to the running install. The short manual for writing plugins in-session is the `shape` text in
-`bend/core.bend`, shown by `cordis_inspect`. When the plugin API changes, update all three.
+`core/core/truss/prompt.truss`, shown by `cordis_inspect`. When the plugin API changes, update all three.
 
 ## What this is
 
@@ -51,7 +51,7 @@ setup that is distinctly its own, that nothing installed for another tool can ad
   in `brought_settings`, and never written. Do not add a setting to that list that loads anything.
 - **What Pi must not read is switched off in `pi_args`**, not left to an empty directory:
   `--no-themes`, `--no-mcp`, `--no-approve` beside the five that were there. A new kind of thing
-  Pi learns to discover gets its flag there, and a law beside `pi_reads_nothing_around`.
+  Pi learns to discover gets its flag there (`pi_args` in `core/args/truss/args.truss`), and a line in the test that every such flag is among what Pi starts with.
 - **`bash` gets the environment as it was** (`outside` in `src/apart.ts`, through the bash tool's
   `spawnHook`), so what wizardry sets for its Pi does not leak into commands. Anything else that
   starts a process from a plugin inherits wizardry's environment; a nested wizardry is fine with
@@ -94,14 +94,11 @@ Read in this order:
 
 | File | Owns |
 |---|---|
-| `bend/core.bend` | What wizardry decides, computes or says, in Bend: which plugins load and what switching one off or on writes down, what a restart carries over and when it happens, text helpers (`clip`, `squash`, `lines`), what `focus` leaves active, which actions wait and what a repeated failure says, what `update` and rtk lead to, the standing prompt, where wizardry's directory is, where Pi is pointed and what comes over from its own setup, and the messages |
-| `LAWS.bend`, `PROOF.bend` | What must hold of those decisions for every input, and the proofs. The lemmas every proof leans on (`same`, `alike`, `add_zero`) are here |
 | `core/look/` | What the user sees, in Truss: `truss/` (`calls.truss` how calls and results read, `header.truss` the header's layout and rows, `caps.truss` the cap's frames and colors, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/look` |
 | `core/args/` | The command line, in Truss: `truss/` (`args.truss` how it splits between wizardry and Pi, `said.truss` what is said of it, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/args` |
 | `core/keep/` | Export and delete, in Truss: `truss/` (`paths.truss` what lies inside what, `export.truss` what an export holds and how a conversation reads in it, `delete.truss` what `delete` may remove and when, `asked.truss` their command line, `said.truss` what they say, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/keep` |
-| `core/core/` | The first half of the core's own decisions, in Truss: `truss/` (`plugins.truss` which plugins load at boot, what switching one off or on writes down and which files are plugins, `tools.truss` what a restart carries over, `focus`, rtk and what the updater said, `said.truss` the words about plugins, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/core` |
-| `core/core.mjs` | The compiled Bend, committed. Never edit it; `npm run core` writes it |
-| `src/core.ts` | The only importer of the compiled Bend and of the core's Truss programs: arrays in, arrays out, no decisions |
+| `core/core/` | What wizardry decides, computes or says, in Truss: `truss/` (`plugins.truss` which plugins load at boot, what switching one off or on writes down and which files are plugins; `tools.truss` what a restart carries over, `focus`, rtk and what the updater said; `session.truss` when a session restarts, which actions wait, `become`, `think`, gate; `prompt.truss` the standing prompt, what a plugin may add to it, walls and the manual `cordis_inspect` ends with; `home.truss` where wizardry's directory is, the old name, where Pi is pointed and what comes over from its own setup, /default; `said.truss` and `messages.truss` the words; `main.truss` what the host may ask; `wire/` the copy of the shared helpers) and the programs in `bin/<target>/core` |
+| `src/core.ts` | The only asker of the core's programs: arrays in, arrays out, no decisions |
 | `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Bend answered. Nothing here decides or computes |
 | `src/boot.ts` | Building the Cordis root: `Actions`, `Plugins`, the builtin set, plugin directories |
 | `src/actions.ts` | The `Action` type, `ActionEnv` (`{ cwd, signal, update, pi }`), the registry, action wraps, and the `action/*` events |
@@ -122,69 +119,57 @@ Read in this order:
 
 Types for embedding are exported from `src/index.ts`.
 
-## The Bend core
+## The core
 
-**This section holds for what is still Bend** (`bend/`, the root `LAWS.bend` and `PROOF.bend`,
-`defaults/defintire/reading.bend`). The defaults built here are in Truss now: see "Truss".
-
-**Bend is the default here: anything in this repo that can be written in Bend is written in Bend**
-(https://bend-lang.com, `bend guide`). That is the owner's standing rule, not a preference. Before
-adding a line of TypeScript or JavaScript, ask whether Bend can express it, and if it can, it goes
-in `bend/core.bend` (or a default's own `.bend` file) with a one-line crossing in `src/core.ts`.
-
-What Bend can express, and so holds: every decision; every computation on text, lists and numbers
-(parsing, formatting, layout, filtering, choosing); every text wizardry composes for the user or
-the agent, the help and the error messages included; and the laws and proofs about all of it.
+**What wizardry decides, computes or says is written in Truss** (https://github.com/finiteloop/truss),
+in `core/<part>/truss`: every decision; every computation on text, lists and numbers (parsing,
+formatting, layout, filtering, choosing); every text wizardry composes for the user or the agent,
+the help and the error messages included. That is the owner's standing rule, as "write it in
+Bend" was before December 2026. Before adding a line of TypeScript or JavaScript, ask whether it
+decides or computes; if it does, it goes in a `.truss` file with a one-line crossing in
+`src/core.ts`. How a part is written, built and asked is the next section.
 
 What stays TypeScript or JavaScript, and why, so that nobody has to work it out again:
 
 - **Calls into Pi, Cordis, pi-tui, jiti and Node**, and the objects those take (tool schemas,
   action descriptions handed to `register`, event listeners, timers, child processes, files).
-  Bend cannot call JavaScript, and only Bend's pure defs can be called from it.
-- **Reading JavaScript values Bend has no type for**: `typeof`, optional fields, JSON of unknown
-  shape, a function's source, an `Error`. The host turns them into text, numbers and lists; Bend
-  takes it from there.
+  A Truss program reads what it is asked and writes its answer; it calls nothing.
+- **Reading JavaScript values there is no field for**: `typeof`, optional fields, JSON of
+  unknown shape, a function's source, an `Error`. The host turns them into texts, numbers and
+  lists; Truss takes it from there.
 - **A guard on asking a library something** (`piCtx?.isIdle()` only when it could matter). What
-  is done with the answer is Bend's.
+  is done with the answer is Truss's.
+- **Keeping an answer** (`kept`, `remember` in `truss/ask.mjs`): a program answers the same
+  question the same way, so remembering what it said decides nothing.
 - **`defaults/bend.js`**: one file a user copies and edits, whose whole work is finding a binary
   and running it.
-- **`defaults/memory/`**: built in its own repository, where its decisions are already Bend.
+- **`defaults/memory/`**: built in its own repository, where its decisions are still Bend.
 - **The updater's shell script (`SCRIPT` in `src/plugins/update.ts`) and `install.sh`**: they are
   git, npm and the file system from end to end, and they are how every install repairs itself, so
   they stay in the one language every machine runs without a build.
-- **The tests**: `node:test` drives them, and they check Bend against what it replaced.
+- **The tests**: `node:test` drives them, and they check the programs against what they replaced.
 
 If you find TypeScript that decides or computes and is not on this list, it is a leftover: move it.
 
-- **A new decision goes in `bend/core.bend`**, with a one-line crossing in `src/core.ts`. If a rule must hold for
-  every input, state it in the `LAWS.bend` beside it and prove it in that `PROOF.bend`. A part
-  imports the core as `C` and never the other way round; no file here is to pass 1000 lines:
-  when one would, give the concern a folder of its own.
-- **`npm run core`** runs `bend PROOF.bend` and recompiles `core/core.mjs`. Run it after every edit
-  to a `.bend` file and commit the result: `npm run build` does not need Bend, so installs without
-  it keep updating. `npm test` fails when `core/core.mjs` is stale or a proof is open.
-- **Run `bend PROOF.bend` before committing.** It must print ALL PROOFS CHECK. A law is changed
-  only when the rule changes, never to get a proof through. `bend PROOF.bend --verdict` rechecks
-  with the kernel proven in Lean (`~/.elan/bin` on PATH; `npm test` runs it when Lean is there).
-- **How the proofs are written.** `%e : P` needs the goal to be `P` with `e`'s right side at `_`,
-  and leaves `P` with its left side there: to put a hypothesis `x == v` to use, rewrite with
-  `Equal.sym` of it. To split on a computed Bool, pass it to a `_step` helper with `{==}` as the
-  proof that it is what it is. `same` and `alike` in PROOF.bend say a name equals itself and that
-  names which compare equal are the same name; every law about one name among others rests on them.
-  A law's `for` needs `+` when its proof uses the value twice.
-- **Loops over text are tail calls with an accumulator.** The JavaScript target turns a tail call
-  into a loop and anything else into real recursion, which overflows the stack near ten thousand
-  characters. Lists of names (plugins, actions, arguments) are short and recurse plainly.
-- `test/core.test.mjs` runs each def against the TypeScript it replaced on generated inputs.
-  `test/libraries.test.mjs` pins what wizardry counts on Cordis, Pi, pi-tui and jiti to do, since no
-  proof reaches them: when one fails after an upgrade, the library changed.
+One piece is still Bend: `defaults/defintire/reading.bend`, which needs numbers with a fraction.
+`npm run core` checks its proof and compiles it, then runs `npm run truss`.
+
+- **wizardry runs where Truss builds**: Apple-silicon Macs, Linux on ARM64 and on x86-64. The
+  owner chose that when the core moved. The core cannot stay out of the way as a default does.
+- No file here is to pass 1000 lines: when one would, give the concern a file of its own in
+  the part, or a part of its own.
+- `test/core.test.mjs` runs each def against the TypeScript it first replaced, on generated
+  inputs, and holds the tests that laws became. `test/libraries.test.mjs` pins what wizardry
+  counts on Cordis, Pi, pi-tui and jiti to do: when one fails after an upgrade, the library
+  changed.
 
 ## Truss
 
-The owner's decision of December 2026: what is written in Bend moves to Truss
-(https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line), `core/keep/` (export and delete) and `core/look/` (what the user sees) are done, and so is the first half of `bend/core.bend`, in `core/core/`: everything down to the words about plugins. Those defs are still in `core.bend`, where the second half and its proofs lean on them, but the host no longer asks them there: change them in `core/core/truss`. The second half follows, and then `bend/` goes. Until a part is moved it stays Bend, and
-the rules above hold for it.
+The owner's decision of December 2026: what was written in Bend is written in Truss
+(https://github.com/finiteloop/truss); Pi, Cordis and the host stay JavaScript.
+The four defaults built here (`when`, `queue`, `division`, `defintire`) and the four parts of the
+core (`core/core`, `core/args`, `core/look`, `core/keep`) are done; `defaults/when/` is the
+smallest and reads as the pattern.
 
 - **A part is a Truss package** in `<part>/truss/` (its `package.truss` names it and the one
   library it needs, `Files`; `package.lock` pins that for the three targets; `packages/` beside
@@ -205,8 +190,9 @@ the rules above hold for it.
   never ask per character or per frame, and where the host knows what it will ask next, ask it
   `ahead`: `program(...).ahead(questions)` puts them all in one run and keeps the answers
   (`briefAhead` in `src/look.ts` does it for the values of one call).
-- **A process asks its own copies of the programs** (`held` in `truss/ask.mjs`): each is copied
-  to a folder of the process's own when it starts, and gone when it ends. An update replaces
+- **A process asks the programs through links of its own** (`held` in `truss/ask.mjs`): each
+  is hard-linked into a folder of the process's own when it starts, and gone when it ends. A
+  link, not a copy: macOS checks a file it has not run before, a tenth of a second for each. An update replaces
   the programs in the checkout under open sessions, and a session whose loaded code asked a
   newer program in an older way could not make one tool call until it was started again. That
   happened when the way of asking changed. Besides, the hooks every call passes through
@@ -218,10 +204,21 @@ the rules above hold for it.
 - **The core asks through `kept`.** `program(url, name, { kept: true })` in `src/core.ts`
   remembers an answer for the fields it was given: the core is asked the same things over and
   over while the screen is drawn, and a program answers the same question the same way. Never
-  use it for a part whose answer depends on anything but what it is sent.
+  use it for a part whose answer depends on anything but what it is sent (the time, a file).
 - **Of the command line's seven laws** one is a clause Truss proves (`own_theme` in
   `args.truss`); six are tests on generated arguments: they say which arguments come out, in
   which order, and Truss cannot state what a def writes.
+- **Starting costs what it did, within a tenth of a second** (`wizardry --version` 0.52 s, was
+  0.50; `wizardry plugins`, which boots everything, 0.70 s, was 0.63). A start asks about a
+  hundred things; they are read back from `<home>/answers/` (`core.remember` in `src/bin.ts`),
+  where the answers of the last start are kept under each program's digest, so about thirty
+  runs are left. `export` and `delete` do not use it: they leave the directory as they say.
+  The folder is in `own_folder` (`core/keep`), so an export does not copy it.
+- **Of the 20 root laws about the second half of the core** (the prompt, the directories,
+  what comes over from Pi, actions that wait, walls), ten are clauses Truss proves
+  (`restarts_now`, `rtk_takes`, `home_kind`, `adopts_home`, `brings`, `thinks`, `waits`,
+  `in_front`, `tells`); ten are tests (what a prompt starts with, which settings come over,
+  what /default writes): they are about a text or a whole list.
 - **Of the 24 root laws about the first half of the core**, 13 are in seven clauses Truss
   proves, each on the def that decides for one plugin, argument or action (`loads`, `unloads`,
   `usable`, `carried`, `dropped`, `rtk_skips`, `settles`). The laws were stated of whole lists
@@ -322,7 +319,7 @@ same directory, at the same time. Unlike memory it is built here, in Truss (see 
   In a part, an `action/before` listener refuses `write` and `edit` outside the owned files. `bash`
   is not fenced: the ownership is a rule the agent is told and the write tools enforce, not a sandbox.
 - **Strays are named, not prevented.** When the parts are back, `changedSince` walks the folder
-  (not hidden folders, not `node_modules`, at most 50,000 entries) and `strays` in Bend picks the
+  (not hidden folders, not `node_modules`, at most 50,000 entries) and `strays` in Truss picks the
   files changed since the cut that no part owns; `joined` says them, or says that the folder was
   too large to look through. Do not turn this into a refusal: a command may write build output.
 - A part unloads `memory`: what it is told is not something the user said.
@@ -349,8 +346,8 @@ they were left rather than approximated (`npm run core` compiles them to `core.m
 - **It is in the agent's head, a little, by the owner's exception.** `ctx.pi.mind(() => text)`
   (`src/pi.ts`) puts a plugin's text after the base prompt and before what the agent wrote with
   `become`, read again every turn and gone on unload. Who may use it is `minds()` in
-  `bend/core.bend`, which names defintire alone; from any other plugin the call adds nothing
-  (`only_named_plugins_think`), and the text is cut to 1200 characters. What defintire says is
+  `core/core/truss/prompt.truss`, which names defintire alone; from any other plugin the call adds nothing
+  (the `ensures` of `thinks`), and the text is cut to 1200 characters. What defintire says is
   `mind` in `truss/said.truss`. Adding a name to `minds()` is the owner's decision, never an
   agent's: do not do it to make a plugin work.
 - **A definition must leave the paper**: `complications` (a case reality brings, and what happens
@@ -429,7 +426,7 @@ commit `bin/` with it.
   before it is sent; if sending throws it goes back to the front and the queue is held.
 - An agent deployed on a part (`WIZARDRY_DIVISION`) has no queue: no action, no hooks.
 - Because a running queue keeps the agent busy, an update restarts the session only once the
-  queue is empty or held (`restart_waits`).
+  queue is empty or held (the `ensures` of `restarts_now`).
 
 ### The memory default
 
@@ -482,22 +479,23 @@ These are the failure modes that cost an agent an hour; all are now covered by t
   Read the types before assuming a method or event exists; Pi's own docs are not load-bearing here.
 - **An action can wait behind another** (`after: 'defintire'` on `defintire_define`): it is out
   of the tool list until that one has been called in the session, so a skill's long schemas cost
-  nothing where the skill is not used. Which wait is `waiting` in `bend/core.bend`; one that waits
-  behind an action nobody registered is in front (`never_out_of_reach`). `Pi` puts them away at
+  nothing where the skill is not used. Which wait is `waiting` in `core/core/truss/session.truss`; one that waits
+  behind an action nobody registered is in front (the `ensures` of `waits`). `Pi` puts them away at
   `session_start` and brings them on `action/after`. Before giving an action a long schema, ask
   whether it can wait: what the agent carries every turn is the cost that counts most here.
 - **Pi activates a tool only the first time it sees it.** One registered again (a plugin loaded
-  again) stays where it was, so `expose` in `src/pi.ts` sets it: `in_front` in Bend decides, and
-  `loaded_again_is_in_front` is the law that keeps `plugin_load`'s word.
+  again) stays where it was, so `expose` in `src/pi.ts` sets it: `in_front` in Truss decides, and
+  its `ensures` is what keeps `plugin_load`'s word.
 - wizardry switches off Pi's builtin tools, extensions, skills, prompt templates, context files,
-  theme discovery, MCP servers and project-local files (`pi_args` in `bend/core.bend`); what the
+  theme discovery, MCP servers and project-local files (`pi_args` in `core/args/truss/args.truss`); what the
   agent can do comes only from Cordis plugins.
 
 ## Developing and debugging
 
 ```
 npm test                          # builds dist/, then runs test/*.test.mjs
-npm run core                      # after editing a .bend file: check the proofs, recompile core/core.mjs
+npm run truss                     # after editing a .truss file: check every part, build its programs
+npm run core                      # after editing the one .bend file (defintire's readings), then the same
 node dist/bin.js -p "hi"          # run from source
 WIZARDRY_HOME=$(mktemp -d) node dist/bin.js   # isolated from your real plugins and sessions
 ```

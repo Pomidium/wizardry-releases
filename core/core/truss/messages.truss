@@ -1,0 +1,126 @@
+// What is said when something cannot be done, and the other short things wizardry says: each a
+// few words around what it is given.
+
+function message(input: &Slice<UInt8>, op: Field, a: Field, b: Field) -> Bool
+    effects { read(input), write_stdout }
+{
+    if is(input, op, &"already_loaded") {
+        say(&"plugin \"")
+        put(input, a.at, a.stop)
+        say(&"\" is already loaded; reload or unload it first")
+        return true
+    }
+    if is(input, op, &"not_loaded") {
+        say(&"no plugin named \"")
+        put(input, a.at, a.stop)
+        say(&"\" is loaded")
+        return true
+    }
+    if is(input, op, &"runs_on_it") {
+        say(&"\"")
+        put(input, a.at, a.stop)
+        say(&"\" is what this session runs on and cannot be ")
+        put(input, b.at, b.stop)
+        say(&" from inside it")
+        return true
+    }
+    if is(input, op, &"no_plugin_at") {
+        say(&"no plugin at ")
+        put(input, a.at, a.stop)
+        return true
+    }
+    if is(input, op, &"no_entry") {
+        put(input, a.at, a.stop)
+        say(&" has no index.ts, index.js or package.json \"main\"")
+        return true
+    }
+    if is(input, op, &"load_failed") {
+        put(input, a.at, a.stop)
+        say(&": ")
+        put(input, b.at, b.stop)
+        return true
+    }
+    if is(input, op, &"needs_execute") {
+        say(&"action \"")
+        put(input, a.at, a.stop)
+        say(&"\" needs an execute function")
+        return true
+    }
+    if is(input, op, &"already_registered") {
+        say(&"action \"")
+        put(input, a.at, a.stop)
+        say(&"\" is already registered by plugin \"")
+        put(input, b.at, b.stop)
+        say(&"\"")
+        return true
+    }
+    if is(input, op, &"no_action") {
+        say(&"no action named \"")
+        put(input, a.at, a.stop)
+        say(&"\"")
+        return true
+    }
+    if is(input, op, &"action_gone") {
+        say(&"action \"")
+        put(input, a.at, a.stop)
+        say(&"\" is gone: its plugin was unloaded")
+        return true
+    }
+    if is(input, op, &"command_gone") {
+        say(&"/")
+        put(input, a.at, a.stop)
+        say(&" is gone: its plugin was unloaded")
+        return true
+    }
+    if is(input, op, &"unloaded_text") {
+        say(&"Unloaded \"")
+        put(input, a.at, a.stop)
+        say(&"\".")
+        return true
+    }
+    if is(input, op, &"think_said") {
+        say(&"Thinking level: ")
+        put(input, a.at, a.stop)
+        return true
+    }
+    if is(input, op, &"update_said") {
+        say(&"wizardry: ")
+        put(input, a.at, a.stop)
+        return true
+    }
+    if is(input, op, &"not_a_checkout") {
+        put(input, a.at, a.stop)
+        say(&" is not a git checkout, so there is nothing to update from.")
+        return true
+    }
+    if is(input, op, &"gate_asks") {
+        say(&"Allow ")
+        put(input, a.at, a.stop)
+        say(&"?")
+        return true
+    }
+    if is(input, op, &"gate_no_one") {
+        say(&"\"")
+        put(input, a.at, a.stop)
+        say(&"\" needs the user's approval and there is no one to ask in this mode")
+        return true
+    }
+    if is(input, op, &"gate_declined") {
+        say(&"the user declined \"")
+        put(input, a.at, a.stop)
+        say(&"\"")
+        return true
+    }
+    if is(input, op, &"no_map") {
+        say(&"No AGENTS.md in ")
+        put(input, a.at, a.stop)
+        say(&". This wizardry predates it; the repo has it: https://github.com/Pomidium/wizardry")
+        return true
+    }
+    if is(input, op, &"own_pi") {
+        put(input, a.at, a.stop)
+        say(&"/pi")
+        return true
+    }
+    false
+}

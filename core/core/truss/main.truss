@@ -1,6 +1,8 @@
 // wizardry's decisions: which plugins load and what switching one off or on writes down, what a
-// restart carries over, the agent's own tools, and the words about plugins. (The rest of the
-// core is still Bend, bend/core.bend, on its way here.)
+// restart carries over, the agent's own tools, the standing prompt, where wizardry keeps its
+// things and what is kept apart from Pi's, and what is said of all of it. Three parts are
+// programs of their own: ../../look (what the user sees), ../../args (the command line) and
+// ../../keep (export and delete).
 //
 // The host (src/core.ts) asks one thing per run, and keeps each answer; wire/wire.truss says how.
 
@@ -39,15 +41,148 @@ function simple(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field) -
     false
 }
 
+// What is asked of the session, the prompt and the directories, with a few texts, numbers and
+// yes or no.
+function more(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field, d: Field) -> Bool
+    effects { read(input), write_stdout }
+{
+    if message(input, op, a, b) { return true }
+    if is(input, op, &"base_prompt") { base_prompt(input, a, b); return true }
+    if is(input, op, &"system_prompt") { system_prompt(input, a, b); return true }
+    if is(input, op, &"thought_of") { thought_of(input, a, b); return true }
+    if is(input, op, &"minded") { minded(input, a, b); return true }
+    if is(input, op, &"adopts_home") { put_bool(adopts_home(yes(input, a), yes(input, b), yes(input, c), yes(input, d))); return true }
+    if is(input, op, &"adopts_command") { put_bool(is(input, a, &"izardry") and yes(input, b) and yes(input, c) == false); return true }
+    if is(input, op, &"adopted") { adopted(yes(input, a), yes(input, b)); return true }
+    if is(input, op, &"plugin_dirs") {
+        // The two plugin directories, once when they are the same one.
+        put_field(input, a.at, a.stop)
+        if same(input, a, b) == false { put_field(input, b.at, b.stop) }
+        return true
+    }
+    if is(input, op, &"under_home") {
+        // What `~/x` names under the home directory, as a list of one; an empty list otherwise.
+        if begins(input, a.at, a.stop, &"~/") { put_field(input, a.at + 2, a.stop) }
+        return true
+    }
+    if is(input, op, &"is_builtin_source") {
+        // Said outright, or a builtin's name with no file of that name.
+        put_bool(yes(input, b) and (yes(input, a) or yes(input, c) == false))
+        return true
+    }
+    if is(input, op, &"state_name") { state_name(count(input, a)); return true }
+    if is(input, op, &"restarts_now") { put_bool(restarts_now(yes(input, a), yes(input, b), yes(input, c), yes(input, d))); return true }
+    if is(input, op, &"fails_after") { put_number(fails_after(yes(input, a), count(input, b))); return true }
+    if is(input, op, &"walled") { walled(input, count(input, a), b); return true }
+    if is(input, op, &"fs_describe") { fs_describe(input, a, b); return true }
+    if is(input, op, &"tidy") {
+        let lo = trim_start(input, a.at, a.stop)
+        put(input, lo, trim_stop(input, lo, a.stop))
+        return true
+    }
+    if is(input, op, &"become_said") {
+        if a.stop > a.at { say(&"Set. It applies from the next turn.") } else { say(&"Cleared.") }
+        return true
+    }
+    if is(input, op, &"day") { put(input, a.at, take(input, a.at, a.stop, 10, false)); return true }
+    if is(input, op, &"think_levels") { think_levels(); return true }
+    if is(input, op, &"think_describe") {
+        say(&"Set how much reasoning you spend per step from here on: off, minimal, low, medium, high, xhigh, max.")
+        return true
+    }
+    if is(input, op, &"kind_of") {
+        if yes(input, a) { say(&"install") } else { say(&"clone") }
+        return true
+    }
+    if is(input, op, &"carried_on") {
+        say(&"wizardry ")
+        if yes(input, a) { put(input, b.at, b.stop) } else { say(&"updated") }
+        say(&"; this session carried on")
+        return true
+    }
+    if is(input, op, &"rtk_takes") {
+        // As a list of one, the command rtk would run; an empty list when it has none.
+        let lo = trim_start(input, b.at, b.stop)
+        let hi = trim_stop(input, lo, b.stop)
+        if rtk_takes(count(input, a), hi > lo, same(input, Field { ok: true, at: lo, stop: hi }, c) == false) { put_field(input, lo, hi) }
+        return true
+    }
+    if is(input, op, &"rtk_missing") {
+        if yes(input, a) {
+            say(&"no rtk executable at ")
+            put(input, b.at, b.stop)
+            say(&"; bash output stays unfiltered")
+        } else { say(&"rtk is not installed (brew install rtk, or see https://github.com/rtk-ai/rtk); bash output stays unfiltered") }
+        return true
+    }
+    if is(input, op, &"gated") { gated(); return true }
+    if is(input, op, &"gate_summary") { put(input, a.at, take(input, a.at, a.stop, 1500, false)); return true }
+    if is(input, op, &"old_pi") {
+        // Where the Pi installed on this machine keeps its own: where PI_CODING_AGENT_DIR pointed, else ~/.pi/agent.
+        if a.stop > a.at { put(input, a.at, a.stop) } else {
+            put(input, b.at, b.stop)
+            say(&"/.pi/agent")
+        }
+        return true
+    }
+    if is(input, op, &"pi_env") { pi_env(input, a); return true }
+    if is(input, op, &"pi_env_cleared") { pi_env_cleared(); return true }
+    if is(input, op, &"pi_env_touched") {
+        // Every variable wizardry changes for Pi. A command the agent runs sees each as it was before.
+        put_word(&"PI_CODING_AGENT_DIR")
+        put_word(&"PI_SKIP_VERSION_CHECK")
+        put_word(&"PI_TELEMETRY")
+        pi_env_cleared()
+        return true
+    }
+    if is(input, op, &"brought_files") {
+        // The files brought over from Pi's own directory, once: the logins and the models added by hand.
+        put_word(&"auth.json")
+        put_word(&"models.json")
+        return true
+    }
+    if is(input, op, &"brings") { put_bool(brings(yes(input, a), yes(input, b), same(input, c, d))); return true }
+    if is(input, op, &"default_settings") {
+        // What /default writes to Pi's settings: what the session does not have is left as it was.
+        setting(input, &"defaultProvider", a)
+        setting(input, &"defaultModel", b)
+        setting(input, &"defaultThinkingLevel", c)
+        return true
+    }
+    false
+}
+
 // What is asked that begins with a list.
 function of_list(input: &Slice<UInt8>, op: Field, first: Fields) -> Bool
     effects { read(input), write_stdout }
 {
     if is(input, op, &"pick_name") { pick_name(input, first); return true }
+    if is(input, op, &"settings_brought") { settings_brought(input, first); return true }
+    if is(input, op, &"no_such_actions") {
+        say(&"no such action: ")
+        put_joined(input, first, &", ")
+        return true
+    }
+    if is(input, op, &"last_identity") {
+        // The standing instructions a session carries: the last ones the agent wrote on this
+        // branch. An empty one counts: writing nothing is how the agent clears them.
+        if first.n > 0 {
+            let last = nth_field(input, first, first.n - 1)
+            put(input, last.at, last.stop)
+        }
+        return true
+    }
     let after = maybe(input, first.stop)
+    if is(input, op, &"completions") { completions(input, first, after); return true }
     if is(input, op, &"among") { put_bool(among(input, first, after)); return true }
     if is(input, op, &"switched_off") { switched_off(input, first, after); return true }
     if is(input, op, &"switched_on") { switched_on(input, first, after); return true }
+    if is(input, op, &"brought_said") {
+        let old = field(input, after.stop)
+        if old.ok == false { return false }
+        brought_said(input, first, after, old)
+        return true
+    }
     let second = fields(input, first.stop)
     if second.ok == false { return false }
     if is(input, op, &"without") { sifted(input, first, second, true); return true }
@@ -60,6 +195,8 @@ function of_list(input: &Slice<UInt8>, op: Field, first: Fields) -> Bool
         restart_args(input, first, second, yes(input, opens), session)
         return true
     }
+    if is(input, op, &"focus_said") { focus_said(input, first, second); return true }
+    if is(input, op, &"inspect_text") { inspect_text(input, first, second); return true }
     if is(input, op, &"focus_active") {
         let take = fields(input, second.stop)
         if take.ok == false { return false }
@@ -79,6 +216,49 @@ function answer(input: &Slice<UInt8>) -> UInt8
     let b = maybe(input, a.stop)
     let c = maybe(input, b.stop)
     if simple(input, op, a, b, c) { return 0 }
+    let d = maybe(input, c.stop)
+    if more(input, op, a, b, c, d) { return 0 }
+    if is(input, op, &"home_of") {
+        // The one the user named (under the new name, then the old), and otherwise ~/.wizardry,
+        // unless only the old ~/.izardry is there.
+        let has_home = field(input, d.stop)
+        let has_old = field(input, has_home.stop)
+        if has_home.ok == false or has_old.ok == false { return 64 }
+        let said = if a.stop > a.at { a } else { b }
+        let kind = home_kind(said.stop > said.at, yes(input, has_home), yes(input, has_old))
+        let it = if kind == SAID { said } else if kind == OLD { d } else { c }
+        put(input, it.at, it.stop)
+        return 0
+    }
+    if is(input, op, &"no_builtin") {
+        let builtins = fields(input, a.stop)
+        if builtins.ok == false { return 64 }
+        say(&"no builtin plugin named \"")
+        put(input, a.at, a.stop)
+        say(&"\"; builtins: ")
+        put_joined(input, builtins, &", ")
+        return 0
+    }
+    if is(input, op, &"waiting") { waiting(input, a.stop, count(input, a)); return 0 }
+    if is(input, op, &"in_front") {
+        let waits = field(input, d.stop)
+        if waits.ok == false { return 64 }
+        put_bool(in_front(yes(input, a), yes(input, b), yes(input, c), yes(input, d), yes(input, waits)))
+        return 0
+    }
+    if is(input, op, &"rtk_places") {
+        let dirs = fields(input, b.stop)
+        let home = field(input, dirs.stop)
+        if dirs.ok == false or home.ok == false { return 64 }
+        rtk_places(input, yes(input, a), b, dirs, home)
+        return 0
+    }
+    if is(input, op, &"default_said") {
+        let plugins = fields(input, b.stop)
+        if plugins.ok == false { return 64 }
+        default_said(input, a, b, plugins)
+        return 0
+    }
     if is(input, op, &"inspect_line") or is(input, op, &"loaded_text") {
         let actions = fields(input, c.stop)
         if actions.ok == false { return 64 }
@@ -98,4 +278,21 @@ function answer(input: &Slice<UInt8>) -> UInt8
 
 function main() -> UInt8 effects { host_io, write_stdout } {
     serve()
+}
+
+// The `n`th field of a list, or an empty one when the list is shorter.
+function nth_field(input: &Slice<UInt8>, list: Fields, n: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let none = Field { ok: true, at: list.at, stop: list.at }
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < n and i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return none }
+        cursor = it.stop
+        i = i + 1
+    }
+    let it = field(input, cursor)
+    if n < list.n and it.ok { it } else { none }
 }

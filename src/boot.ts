@@ -35,7 +35,7 @@ const OLD = { home: '.izardry', variable: 'IZARDRY_HOME', command: 'izardry' }
 export function wizardryHome() {
   const home = join(homedir(), '.wizardry')
   const old = join(homedir(), OLD.home)
-  // Which directory it is is decided in Bend, where it is proven that one the user named wins.
+  // Which directory it is is decided in Truss, where it is checked or tested that one the user named wins.
   return core.homeOf(process.env.WIZARDRY_HOME ?? '', process.env[OLD.variable] ?? '', home, old, existsSync(home), existsSync(old))
 }
 
@@ -54,7 +54,7 @@ function isLink(path: string) {
  * `wizardry` command appears beside an `izardry` one. Returns what to tell the user, if anything moved.
  */
 export function adoptOldName(invoked = process.argv[1]) {
-  // Whether anything moves is decided in Bend, where it is proven that nothing is moved over a
+  // Whether anything moves is decided in Truss, where it is checked or tested that nothing is moved over a
   // ~/.wizardry that is already there, or when the user named a directory.
   let movedHome = false
   let madeCommand = false
@@ -102,6 +102,6 @@ export async function boot(options: BootOptions = {}) {
  */
 export function restartArgs(rest: string[], session?: string) {
   const parsed = parseArgs(rest)
-  // Pi says which arguments were messages; which of the rest carry over is decided in Bend.
+  // Pi says which arguments were messages; which of the rest carry over is decided in Truss.
   return core.restartArgs(rest, core.saidOf(parsed.messages, parsed.fileArgs), session && existsSync(session) ? session : undefined)
 }

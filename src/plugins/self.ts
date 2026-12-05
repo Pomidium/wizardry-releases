@@ -38,8 +38,8 @@ export const self = {
         const known = ctx.actions.list().map((action) => action.name)
         const unknown = core.without([...drop, ...take], known)
         if (unknown.length) throw new Error(core.said.noSuchActions(unknown))
-        // What ends up in front of the agent is decided in Bend, where it is proven that `focus`
-        // itself is never put away (LAWS.bend).
+        // What ends up in front of the agent is decided in Truss, where it is checked or tested that `focus`
+        // itself is never put away (`dropped` in core/core/truss/tools.truss).
         const active = core.focusActive(api.getActiveTools(), drop, take)
         api.setActiveTools(active)
         const away = core.without(known, active)

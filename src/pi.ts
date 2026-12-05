@@ -81,7 +81,7 @@ export class Pi extends Service {
     ctx.on('action/after', (action) => this.open(action.name))
   }
 
-  /** The actions put away until the one each waits behind is called. Which, is decided in Bend. */
+  /** The actions put away until the one each waits behind is called. Which, is decided in Truss. */
   private waiting() {
     return core.waiting(this.actions.list(), [...this.called])
   }
@@ -105,7 +105,7 @@ export class Pi extends Service {
       try {
         text = String(thought() ?? '')
       } catch {}
-      // Whether this plugin may say anything, and how much, is decided in Bend (LAWS.bend,
+      // Whether this plugin may say anything, and how much, is decided in Truss (checked there,
       // only_named_plugins_think): the owner names the exceptions, one by one.
       base = core.minded(base, core.thoughtOf(owner, text))
     }
@@ -115,7 +115,7 @@ export class Pi extends Service {
   /**
    * Put a little text in the agent's standing prompt for as long as the calling plugin stays
    * loaded, read again at every turn. It is an exception to "a plugin reaches the agent only
-   * through actions", and only for the plugins Bend names: from any other it adds nothing.
+   * through actions", and only for the plugins Truss names: from any other it adds nothing.
    */
   mind(thought: () => string) {
     const owner = this.ctx.fiber.name
@@ -174,8 +174,8 @@ export class Pi extends Service {
 
   private tryRestart() {
     const piCtx = this.live
-    // Whether it starts again now is decided in Bend, where it is proven that it never does
-    // while the agent is working (LAWS.bend, restart_waits).
+    // Whether it starts again now is decided in Truss, where it is checked or tested that it never does
+    // while the agent is working (restart_waits).
     // Pi is only asked about the session when the answer could matter: once a session has ended
     // (a -p run that is done), its context throws when read.
     const tui = this.restartWanted && piCtx?.mode === 'tui'
@@ -256,7 +256,7 @@ export class Pi extends Service {
     if (!this.api) return
     const { name } = action
     if (!this.bound) return void this.api.registerTool(this.toTool(action))
-    // Whether it is in front afterwards is decided in Bend: a tool the agent put away with
+    // Whether it is in front afterwards is decided in Truss: a tool the agent put away with
     // `focus` stays away, one whose plugin was loaded again comes back, one that waits waits.
     const front = core.inFront(true, core.among(this.api.getAllTools().map((tool) => tool.name), name),
       core.among(this.api.getActiveTools(), name), this.gone.delete(name), core.among(this.waiting(), name))

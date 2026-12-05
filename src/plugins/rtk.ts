@@ -13,7 +13,7 @@ export interface RtkConfig {
 }
 
 export function findRtk(configured?: string) {
-  // Where it is looked for is decided in Bend: where the user said, or PATH and then the usual places.
+  // Where it is looked for is decided in Truss: where the user said, or PATH and then the usual places.
   return core.rtkPlaces(configured || undefined, (process.env.PATH ?? '').split(delimiter), homedir()).find((file) => {
     try {
       accessSync(file, constants.X_OK)
@@ -35,7 +35,7 @@ export function rtkRewrite(binary: string, command: string, timeoutMs = 2000, si
   return new Promise<string | undefined>((resolve) => {
     try {
       execFile(binary, ['rewrite', command], { encoding: 'utf8', timeout: timeoutMs, signal }, (error, stdout) => {
-        // Whether the rewrite is taken is decided in Bend, where it is proven that it never is
+        // Whether the rewrite is taken is decided in Truss, where it is checked or tested that it never is
         // unless rtk ended with 0 or 3. An exit that is not a status (a timeout, a signal) is 1.
         const code = error ? (error as any).code : 0
         resolve(core.rtkTakes(Number.isInteger(code) && code >= 0 ? code : 1, String(stdout ?? ''), command))

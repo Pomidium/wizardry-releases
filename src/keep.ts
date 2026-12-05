@@ -23,9 +23,9 @@ declare module '@deepseek-ai/cordis' {
 /**
  * `wizardry export` and `wizardry delete`: a copy of every conversation and memory, and the way
  * to remove a setup once it is copied. Where things go, what a transcript reads like, what may be
- * deleted and when are decided in Bend (bend/core.bend, "Export" and "Delete"), where it is
- * proven that nothing is deleted unasked, before its export, or outside what was named. This
- * file reads the disk and does what Bend answered.
+ * deleted and when are decided in Truss (core/), where it is
+ * checked that nothing is deleted unasked, before its export, or outside what was named. This
+ * file reads the disk and does what Truss answered.
  */
 
 /** A path with every link in it followed, as far as it exists. */
@@ -80,7 +80,7 @@ const jsonOf = (value: unknown) => {
   }
 }
 
-/** A session entry as the pieces Bend writes down: each with its kind, a name, and its text. */
+/** A session entry as the pieces Truss writes down: each with its kind, a name, and its text. */
 function pieces(entry: any): { kind: string; name: string; text: string }[] {
   const one = (kind: unknown, name: unknown, text: string) => ({ kind: String(kind ?? ''), name: String(name ?? ''), text })
   const message = entry?.message
@@ -224,7 +224,7 @@ export async function deleteCommand(argv: string[], invoked = process.argv[1]) {
   }
   const at = places()
   const to = asked.waived ? '' : exportDir(asked.to, at)
-  // What may go is decided in Bend, where it is proven that it never includes the user's home
+  // What may go is decided in Truss, where it is checked or tested that it never includes the user's home
   // directory or the export, and that the old setup never includes wizardry.
   const why = core.whyNot(asked.what, at.home, at.old, at.userhome, to)
   if (why) {
@@ -255,7 +255,7 @@ export async function deleteCommand(argv: string[], invoked = process.argv[1]) {
       process.stderr.write(`${core.updateSaid(core.exportFirstFailed(String(error?.message ?? error)))}\n`)
     }
   }
-  // Whether anything goes now is decided in Bend: nothing without --yes, nothing after an export that failed.
+  // Whether anything goes now is decided in Truss: nothing without --yes, nothing after an export that failed.
   const going = core.goes(doomed, asked.yes, exported)
   if (!going.length) return 1
   for (const path of going) rmSync(path, { recursive: true, force: true })

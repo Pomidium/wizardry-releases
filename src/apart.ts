@@ -10,7 +10,7 @@ import { core } from './core.js'
  * PI_CODING_AGENT_DIR says). wizardry runs the Pi it ships against a directory of its own inside
  * its home, so nothing installed for Pi reaches a wizardry session and nothing wizardry does
  * lands in Pi's. What that directory is, what is brought into it the first time and what Pi finds
- * in the environment are decided in Bend (bend/core.bend, "Kept apart"); this file acts on it.
+ * in the environment are decided in Truss (core/); this file acts on it.
  */
 
 /** What the variables wizardry changes for Pi held when it started. */
@@ -24,7 +24,7 @@ export function oldPi() {
 
 /**
  * Point Pi at wizardry's own directory for the rest of this process. The first time, the logins
- * and the few settings Bend names are brought over from Pi's own directory, which is only read.
+ * and the few settings Truss names are brought over from Pi's own directory, which is only read.
  * Returns what to tell the user, if anything was set up.
  */
 export function keepApart(home: string) {
@@ -48,7 +48,7 @@ function bring(old: string, own: string) {
   }
   try {
     const settings = JSON.parse(readFileSync(join(old, 'settings.json'), 'utf8'))
-    // Which settings come over is decided in Bend, where it is proven that no add-on does.
+    // Which settings come over is decided in Truss, where it is checked or tested that no add-on does.
     const keys = core.settingsBrought(Object.keys(settings))
     if (keys.length) {
       writeFileSync(join(own, 'settings.json'), `${JSON.stringify(Object.fromEntries(keys.map((key) => [key, settings[key]])), null, 2)}\n`)

@@ -12,4 +12,6 @@ export function program(url: string | URL, name: string, options?: { kept?: bool
   parted: (...fields: Sent[]) => string[]
   /** Ask these in one run and keep the answers (a `kept` program only). */
   ahead: (questions: readonly (readonly Sent[])[]) => void
+  /** Keep the answers in this folder from one start to the next (a `kept` program only). */
+  remember: (dir: string) => void
 }

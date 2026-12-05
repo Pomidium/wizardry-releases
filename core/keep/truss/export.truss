@@ -159,12 +159,13 @@ function piece(input: &Slice<UInt8>, kind: Field, name: Field, at: Field, text: 
 
 // Whether a folder of wizardry's directory is not a plugin's data: the program, the plugins,
 // the conversations (copied one by one), Pi's directory, whose logins stay where they are, and
-// the tools installed for plugins (`tools`, `bin`), which are programs and can be installed again.
+// the tools installed for plugins (`tools`, `bin`), which are programs and can be installed again,
+// and the answers the core keeps from one start to the next, which it can ask for again.
 function own_folder(input: &Slice<UInt8>, name: Field) -> Bool
     effects { read(input) }
 {
     is(input, name, &"app") or is(input, name, &"plugins") or is(input, name, &"sessions") or is(input, name, &"pi")
-        or is(input, name, &"update.lock") or is(input, name, &"tools") or is(input, name, &"bin") or is(input, name, &"node")
+        or is(input, name, &"update.lock") or is(input, name, &"tools") or is(input, name, &"bin") or is(input, name, &"node") or is(input, name, &"answers")
 }
 
 // A plugin that keeps data keeps it in a folder of wizardry's directory and exports it into a

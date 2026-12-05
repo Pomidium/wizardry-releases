@@ -6,7 +6,7 @@
 // agent in the right place, once, and otherwise not at all.
 
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -148,7 +148,10 @@ test('when: a program replaced on disk under a running session is not the one it
   const mine = program(new URL(`file://${dir}/index.js`), 'when')
   assert.equal(mine.runs, true)
   const { TARGETS } = await import('../truss/ask.mjs')
-  writeFileSync(join(dir, 'bin', TARGETS[`${process.platform}-${process.arch}`], 'when'), '#!/bin/sh\nexit 65\n')
+  // As git does it: the old file is taken away and a new one put in its place.
+  const there = join(dir, 'bin', TARGETS[`${process.platform}-${process.arch}`], 'when')
+  rmSync(there)
+  writeFileSync(there, '#!/bin/sh\nexit 65\n', { mode: 0o755 })
   assert.equal(mine.said('teach_name'), 'when', 'it still asks the program it started with')
   // And should asking fail all the same, the hooks every call passes through say nothing rather than throw.
   const { on, piCtx } = await session([BLUE])

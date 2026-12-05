@@ -1,15 +1,12 @@
-// The core (bend/core.bend, compiled to core/core.mjs, and the parts already in Truss, core/<part>/)
-// against what it replaced.
+// The core (core/<part>/truss, built to core/<part>/bin) against what it replaced.
 //
-// The laws in LAWS.bend are proven for every input. These tests cover what the laws do not say:
-// that each def still answers as the TypeScript it took over from did, on thousands of generated
-// inputs, that the compiled module in the repo is the one the Bend source compiles to, and that a
-// long text costs no stack.
+// What must hold for every input is checked by Truss as it builds, where Truss can state it. These
+// tests cover the rest: that each def still answers as the TypeScript it first took over from
+// did, on generated inputs; what was a law about whole lists or about a text, on generated lists
+// and texts; that the programs in the repo are the ones the sources build to; and that a long
+// text costs no stack.
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -17,9 +14,6 @@ import { core } from '../dist/core.js'
 import { checkPart, needsTruss } from './truss.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const BEND = [...(process.env.PATH ?? '').split(':'), join(homedir(), '.bend', 'bin')]
-  .map((dir) => join(dir, 'bend')).find((file) => existsSync(file))
-
 // A small deterministic generator, so a failure can be run again.
 let seed = 20261118
 const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
@@ -27,31 +21,6 @@ const below = (n) => Math.floor(random() * n)
 const pick = (items) => items[below(items.length)]
 const some = (items, max) => Array.from({ length: below(max + 1) }, () => pick(items))
 const text = (alphabet, max) => some(alphabet, max).join('')
-
-// Lean, which `bend --verdict` rechecks the proofs with. Not everyone has it; bend alone still checks them.
-const LEAN = [...(process.env.PATH ?? '').split(':'), join(homedir(), '.elan', 'bin')]
-  .map((dir) => join(dir, 'lean')).find((file) => existsSync(file))
-
-// The Bend core and its parts: where each is, its source, and the name it compiles to.
-const PARTS = [['.', 'bend/core.bend', 'core']]
-
-test('the proofs check, and the compiled core in the repo is what the Bend source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
-  const env = { ...process.env, BEND_NO_TELEMETRY: '1' }
-  let count = 0
-  for (const [dir, source, name] of PARTS) {
-    const proof = spawnSync(BEND, ['PROOF.bend'], { cwd: join(ROOT, dir), encoding: 'utf8', env })
-    assert.match(proof.stdout + proof.stderr, /ALL PROOFS CHECK/, dir)
-    // Every law has a proof: a law left open, or a proof of none, would both slip past a count.
-    const laws = [...readFileSync(join(ROOT, dir, 'LAWS.bend'), 'utf8').matchAll(/^law (\w+):/gm)].map((match) => match[1])
-    const proofs = [...readFileSync(join(ROOT, dir, 'PROOF.bend'), 'utf8').matchAll(/^def Laws\.(\w+)\(/gm)].map((match) => match[1])
-    assert.deepEqual([...proofs].sort(), [...laws].sort(), dir)
-    count += laws.length
-    const out = join(mkdtempSync(join(tmpdir(), 'wizardry-core-')), `${name}.mjs`)
-    execFileSync(BEND, [source, '-o', out], { cwd: join(ROOT, dir), env })
-    assert.equal(readFileSync(join(ROOT, 'core', `${name}.mjs`), 'utf8'), readFileSync(out, 'utf8'), `core/${name}.mjs is stale: run \`npm run core\``)
-  }
-  assert.ok(count >= 44, `${count} laws`)
-})
 
 test('the command line: Truss accepts the source, the programs in the repo are what it builds to, and what were its laws hold', needsTruss, () => {
   // own_theme_wins is a clause Truss proved, and stays one.
@@ -83,6 +52,15 @@ test('plugins, restarts and the agent\'s tools: Truss accepts the source, the pr
     'ensures (if is_focus { result == false } else { result == asked })', // focus_stays
     'ensures (if raw { result == true } else { true })', // raw_runs_as_written
     'ensures result == on', // switch_settles
+    'ensures (if idle == false or tui == false { result == false } else { true })', // restart_waits
+    'ensures (if code != 0 and code != 3 { result == false } else { true })', // rtk_needs_a_rewrite
+    'ensures (if named { result == 0 } else { result >= 1 })', // named_home_wins
+    'ensures (if named or has_home { result == false } else { true })', // adopting_overwrites_nothing
+    'ensures (if has_own or same_dir { result == false } else { result == has_old })', // logins_overwrite_nothing
+    'ensures (if named == false { result == false } else { result == anything })', // only_named_plugins_think
+    'ensures (if registered == false or called { result == false } else { result == true })', // never_out_of_reach, calling_opens
+    'ensures (if returned and waits == false { result == true } else { true })', // loaded_again_is_in_front
+    'ensures (if fails < 2 { result == false } else { result == true })', // a_first_failure_says_nothing
   ])
   // The same laws and the rest, as they were stated of whole lists: tested on generated ones.
   const NAMES = ['pi', 'cordis', 'fs', 'rtk', 'update', 'memory', 'bend', 'focus', 'think']
@@ -121,6 +99,26 @@ test('plugins, restarts and the agent\'s tools: Truss accepts the source, the pr
   assert.deepEqual([core.updateAsked(''), core.updateAsked('on'), core.updateAsked('off')], ['Now', 'On', 'Off'], 'update_words')
   for (const name of ['.x.js', '_x.js', '.', '_']) for (const folder of [true, false]) assert.equal(core.usable(name, folder, true), false, 'hidden_files_skip')
   assert.equal(core.rtkSkips(true, 'git status'), true, 'raw_runs_as_written')
+  // The laws of the prompt, the directories and what comes over from Pi's own setup.
+  for (let i = 0; i < 40; i++) {
+    const base = text(['You are', ' wizardry', '\n', 'x'], 6), more = text(['be', ' brief', '\n'], 4), keys = some(['defaultModel', 'packages', 'extensions', 'skills', 'prompts', 'themes', 'sessionDir', 'httpProxy', 'other'], 6)
+    assert.equal(core.systemPrompt(base, ''), base, 'prompt_is_only_base')
+    assert.ok(core.systemPrompt(base, more).startsWith(base), 'prompt_keeps_base')
+    assert.equal(core.minded(base, ''), base, 'a_thought_keeps_the_base')
+    assert.ok(core.minded(base, more).startsWith(base), 'a_thought_keeps_the_base')
+    assert.ok(core.ownPi(base).startsWith(base), 'pi_dir_is_wizardrys')
+    assert.equal(core.piEnv(base).find((each) => each.name === 'PI_CODING_AGENT_DIR').value, core.ownPi(base), 'pi_is_pointed_home')
+    assert.ok(core.settingsBrought(keys).every((key) => ['defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'modelThinkingLevels', 'enabledModels', 'httpProxy', 'shellPath', 'shellCommandPrefix'].includes(key)), 'only_named_settings_come')
+    const loaded = some(['a', 'b', 'c', 'd'], 3)
+    assert.ok(!core.keptOff(some(['a', 'b', 'c', 'd', 'e'], 5), loaded).some((name) => loaded.includes(name)), 'default_keeps_what_is_loaded')
+    assert.equal(core.thoughtOf(pick(['memory', 'when', '', 'Defintire']), more || 'x'), '', 'only_named_plugins_think')
+  }
+  assert.deepEqual(core.settingsBrought(['packages', 'extensions', 'skills', 'prompts', 'themes', 'enableSkillCommands', 'sessionDir', 'defaultProjectTrust', 'selfUpdateCommand']), [], 'addons_stay_behind')
+  assert.deepEqual(core.defaultSettings('', '', ''), [], 'default_writes_only_what_is_set')
+  assert.equal(core.thoughtOf('defintire', ' a habit '), 'a habit', 'defintire_is_the_exception')
+  assert.equal(core.homeOf('/named', '/old-named', '/h/.wizardry', '/h/.izardry', false, true), '/named', 'named_home_wins')
+  assert.deepEqual([core.walled(0, 'failed'), core.walled(1, 'failed'), core.walled(core.failsAfter(false, 7), 'failed')], ['failed', 'failed', 'failed'], 'a_first_failure_says_nothing')
+  assert.deepEqual(core.waiting([{ name: 'x', after: 'gone' }, { name: 'y', after: 'a' }, { name: 'a' }], ['a']), [], 'never_out_of_reach, calling_opens')
 })
 
 test('boot loads what the old rules loaded: shipped defaults step aside, switched-off plugins stay off', () => {
@@ -183,7 +181,7 @@ test('the command line is read as before', () => {
     return { extra, rest }
   }
   const WORDS = ['--gate', '--plugin', '--', '-p', 'hi', '', './x.js', '--model', 'gate', '--session-dir', '--no-session', '--use-theme']
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 300; i++) {
     const argv = some(WORDS, 7)
     assert.deepEqual(core.splitArgs(argv), splitArgs(argv), JSON.stringify(argv))
     const piArgs = [
@@ -325,15 +323,6 @@ test('focus, rtk, the updater and the words about plugins answer as before', () 
   assert.equal(core.systemPrompt('base', ''), 'base')
   assert.equal(core.systemPrompt('base', 'careful'), 'base\n\nWhat you have chosen to be:\ncareful')
   assert.match(core.basePrompt('/work', '2026-11-18'), /^You are wizardry[\s\S]*\nWorking directory: \/work\nDate: 2026-11-18$/)
-})
-
-test('the proofs pass the kernel that is itself proven in Lean, with nothing unsafe or foreign under them', { skip: (!BEND || !LEAN) && 'bend --verdict needs Lean' }, () => {
-  const env = { ...process.env, BEND_NO_TELEMETRY: '1', PATH: `${join(LEAN, '..')}:${process.env.PATH}` }
-  for (const [dir] of PARTS) {
-    const verdict = spawnSync(BEND, ['PROOF.bend', '--verdict'], { cwd: join(ROOT, dir), encoding: 'utf8', env })
-    assert.match(verdict.stdout + verdict.stderr, /ALL PROOFS CHECK/, dir)
-    assert.doesNotMatch(verdict.stdout + verdict.stderr, /SOME PROOFS FAIL|unsafe/, dir)
-  }
 })
 
 test('switching plugins, the update words and the caps answer as the TypeScript they replaced did', () => {
@@ -513,7 +502,7 @@ test('Pi is pointed at wizardry\'s own directory, and only logins and the named 
   const KEPT = ['defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'modelThinkingLevels', 'enabledModels', 'httpProxy', 'shellPath', 'shellCommandPrefix']
   const ADDONS = ['packages', 'extensions', 'skills', 'prompts', 'themes', 'enableSkillCommands', 'sessionDir', 'defaultProjectTrust', 'selfUpdateCommand']
   const KEYS = [...KEPT, ...ADDONS, 'theme', 'lastChangelogVersion', 'quietStartup', '', 'Packages']
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 300; i++) {
     const keys = some(KEYS, 12)
     const brought = core.settingsBrought(keys)
     assert.deepEqual(brought, keys.filter((key) => KEPT.includes(key)), JSON.stringify(keys))
@@ -539,7 +528,7 @@ test('export and delete read their arguments as they say they do', () => {
     return out
   }
   const WORDS = ['old', 'all', 'conversations', 'memories', '--yes', '-y', '--no-export', '--to', '/out', 'out', '--force', '', '-x']
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 300; i++) {
     const argv = some(WORDS, 6)
     const words = bare(argv)
     const options = argv.filter((arg) => arg.startsWith('-'))

@@ -1,0 +1,163 @@
+// Where wizardry keeps its things, the old name, and what is kept apart from Pi's own setup.
+
+// Which directory is wizardry's.
+const SAID: UInt8 = 0   // the one the user named
+const OLD: UInt8 = 1    // ~/.izardry, when only it is there
+const HOME: UInt8 = 2   // ~/.wizardry
+
+// Law: a directory the user named is the one wizardry uses.
+function home_kind(named: Bool, has_home: Bool, has_old: Bool) -> UInt8
+    ensures (if named { result == 0 } else { result >= 1 })
+    terminates
+{
+    if named { return SAID }
+    if has_home == false and has_old { OLD } else { HOME }
+}
+
+// Whether an old ~/.izardry is moved to ~/.wizardry: only when the user named no directory, the
+// new one is not there yet, and the old one is a real directory and not the link left behind.
+//
+// Law: an old install is never moved over a ~/.wizardry that is already there, nor when the
+// user named a directory.
+function adopts_home(named: Bool, has_home: Bool, has_old: Bool, old_is_link: Bool) -> Bool
+    ensures (if named or has_home { result == false } else { true })
+    terminates
+{
+    named == false and has_home == false and has_old and old_is_link == false
+}
+
+// What the user is told after an install under the old name was carried over, as a list of one;
+// an empty list when nothing moved.
+function adopted(home: Bool, command: Bool) -> ()
+    effects { write_stdout }
+{
+    if home and command { put_word(&"izardry is now wizardry: your plugins and sessions are now in ~/.wizardry, and the command is now `wizardry`.") } else if home {
+        put_word(&"izardry is now wizardry: your plugins and sessions are now in ~/.wizardry.")
+    } else if command { put_word(&"izardry is now wizardry: the command is now `wizardry`.") }
+}
+
+// A plugin's state, as Cordis numbers it.
+function state_name(n: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    if n == 0 { say(&"pending") } else if n == 1 { say(&"loading") } else if n == 2 { say(&"active") } else if n == 3 { say(&"failed") } else if n == 4 {
+        say(&"disposed")
+    } else if n == 5 { say(&"unloading") } else { say(&"unknown") }
+}
+
+// `file` in `dir`, as one item of a list that is answered.
+function put_in_dir(input: &Slice<UInt8>, dir: Field, file: &Slice<UInt8>) -> ()
+    effects { read(input), read(file), write_stdout }
+{
+    let slash: UnsignedWord = if ends(input, dir.at, dir.stop, &"/") { 0 } else { 1 }
+    put_number(dir.stop - dir.at + slash + file.len)
+    write_byte('\n')
+    put(input, dir.at, dir.stop)
+    if slash == 1 { write_byte('/') }
+    say(file)
+}
+
+// A field and `tail` after it, as one item of a list that is answered.
+function put_with(input: &Slice<UInt8>, it: Field, tail: &Slice<UInt8>) -> ()
+    effects { read(input), read(tail), write_stdout }
+{
+    put_number(it.stop - it.at + tail.len)
+    write_byte('\n')
+    put(input, it.at, it.stop)
+    say(tail)
+}
+
+// What Pi finds in the environment when wizardry runs it, whatever was there before: its
+// directory is wizardry's (a folder inside wizardry's own: ~/.pi is never read, so nothing
+// installed there reaches a session), it does not look for a newer Pi, and it does not report
+// this install as one of Pi's. As a list: each name, then what it is set to.
+function pi_env(input: &Slice<UInt8>, home: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put_word(&"PI_CODING_AGENT_DIR")
+    put_with(input, home, &"/pi")
+    put_word(&"PI_SKIP_VERSION_CHECK")
+    put_word(&"1")
+    put_word(&"PI_TELEMETRY")
+    put_word(&"0")
+}
+
+// What is taken out of it: where another setup keeps its sessions and its copy of Pi.
+function pi_env_cleared() -> ()
+    effects { write_stdout }
+{
+    put_word(&"PI_CODING_AGENT_SESSION_DIR")
+    put_word(&"PI_PACKAGE_DIR")
+}
+
+// Whether a setting of Pi's own setup is brought over: which model is talked to and how it is
+// reached. What adds to a session or moves it elsewhere (packages, extensions, skills, prompts,
+// themes, a session directory) is not among them, and stays behind.
+function brought(input: &Slice<UInt8>, key: Field) -> Bool
+    effects { read(input) }
+{
+    is(input, key, &"defaultProvider") or is(input, key, &"defaultModel") or is(input, key, &"defaultThinkingLevel") or is(input, key, &"modelThinkingLevels")
+        or is(input, key, &"enabledModels") or is(input, key, &"httpProxy") or is(input, key, &"shellPath") or is(input, key, &"shellCommandPrefix")
+}
+
+function settings_brought(input: &Slice<UInt8>, keys: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = keys.at
+    let mutable i: UnsignedWord = 0
+    while i < keys.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if brought(input, it) { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// Whether logins are brought over: only into a directory that is not there yet, from one that is.
+//
+// Law: never onto a directory that is already there, nor from a directory onto itself.
+function brings(has_own: Bool, has_old: Bool, same_dir: Bool) -> Bool
+    ensures (if has_own or same_dir { result == false } else { result == has_old })
+    terminates
+{
+    has_own == false and has_old and same_dir == false
+}
+
+// What the user is told the first time wizardry starts apart from Pi's own setup.
+function brought_said(input: &Slice<UInt8>, files: Fields, own: Field, old: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"logins and settings are now its own, in ")
+    put(input, own.at, own.stop)
+    say(&". ")
+    if files.n == 0 { say(&"There was nothing to bring over from ") } else {
+        say(&"Brought over ")
+        put_joined(input, files, &", ")
+        say(&" from ")
+    }
+    put(input, old.at, old.stop)
+    say(&", which is no longer read: `wizardry delete old` removes it, and `wizardry auth login` signs in here.")
+}
+
+// One setting /default writes, when the session has it.
+function setting(input: &Slice<UInt8>, name: &Slice<UInt8>, value: Field) -> ()
+    effects { read(input), read(name), write_stdout }
+{
+    if value.stop <= value.at { return }
+    put_word(name)
+    put_field(input, value.at, value.stop)
+}
+
+// What /default says it did.
+function default_said(input: &Slice<UInt8>, model: Field, thinking: Field, plugins: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"New sessions now start as this one. Model: ")
+    if model.stop > model.at { put(input, model.at, model.stop) } else { say(&"as it was") }
+    say(&". Thinking: ")
+    if thinking.stop > thinking.at { put(input, thinking.at, thinking.stop) } else { say(&"as it was") }
+    say(&". Plugins: ")
+    put_joined(input, plugins, &", ")
+    say(&".")
+}
