@@ -186,7 +186,9 @@ The owner's decision of December 2026: what is written in Bend moves to Truss
 The four defaults built here (`when`, `queue`, `division`, `defintire`) are done and are the pattern for the rest. `bend/` (the core, look, args, keep) is still Bend: moving it would end wizardry on every machine Truss does not build for, which is the owner's to decide. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
-- **A part is a Truss package** in `<part>/truss/`, built to one program per target in
+- **A part is a Truss package** in `<part>/truss/` (its `package.truss` names it and the one
+  library it needs, `Files`; `package.lock` pins that for the three targets; `packages/` beside
+  them is Truss's own copy of the library, not kept in git), built to one program per target in
   `<part>/bin/<target>/<name>`, committed like `core.mjs` was: an install has no Truss. `npm run
   truss` (`truss/build.sh`) checks and builds every folder listed in `truss/parts` for the three
   targets Truss has (`aarch64-apple-darwin`, `aarch64-unknown-linux-gnu`,
