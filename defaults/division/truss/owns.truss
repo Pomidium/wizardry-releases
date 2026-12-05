@@ -1,0 +1,133 @@
+// Who may write what. A path is a file, or a folder and everything under it: a folder's entry
+// ends in "/". What an agent owns is a list of entries, or everything when it has the whole task.
+
+// Whether owning `entry` is owning `path`.
+function covers(input: &Slice<UInt8>, entry: Field, path: Field) -> Bool
+    effects { read(input) }
+{
+    if same(input, entry, path) { return true }
+    if entry.stop <= entry.at or entry.stop > input.len or input[entry.stop - 1] != '/' { return false }
+    if path.stop - path.at < entry.stop - entry.at { return false }
+    same(input, entry, Field { ok: true, at: path.at, stop: path.at + (entry.stop - entry.at) })
+}
+
+// Whether an agent that owns `entries` may write `path`.
+function may_write(input: &Slice<UInt8>, entries: Fields, path: Field) -> Bool
+    effects { read(input) }
+    ensures if entries.n == 0 { result == false } else { true }
+{
+    let mutable cursor = entries.at
+    let mutable i: UnsignedWord = 0
+    while i < entries.n
+        invariant i <= entries.n
+    {
+        let it = field(input, cursor)
+        if it.ok == false { return false }
+        if covers(input, it, path) { return true }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether an agent may write `path`: anything, when it was given the whole task (`all`), or
+// only what it was handed.
+function may(input: &Slice<UInt8>, all: Bool, entries: Fields, path: Field) -> Bool
+    effects { read(input) }
+    ensures if all { result == true } else { true }
+{
+    if all { return true }
+    may_write(input, entries, path)
+}
+
+// Whether two agents would own a file in common: owning an entry of one is owning an entry of
+// the other, or part of it.
+function overlap(input: &Slice<UInt8>, xs: Fields, ys: Fields) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = xs.at
+    let mutable i: UnsignedWord = 0
+    while i < xs.n {
+        let x = field(input, cursor)
+        if x.ok == false { return false }
+        let mutable other = ys.at
+        let mutable j: UnsignedWord = 0
+        while j < ys.n {
+            let y = field(input, other)
+            if y.ok == false { return false }
+            if covers(input, x, y) or covers(input, y, x) { return true }
+            other = y.stop
+            j = j + 1
+        }
+        cursor = x.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether everything in `entries` is the parent's to hand out.
+function inside(input: &Slice<UInt8>, entries: Fields, all: Bool, parent: Fields) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = entries.at
+    let mutable i: UnsignedWord = 0
+    while i < entries.n {
+        let it = field(input, cursor)
+        if it.ok == false { return false }
+        if may(input, all, parent, it) == false { return false }
+        cursor = it.stop
+        i = i + 1
+    }
+    true
+}
+
+// How many of the `n` lists that begin at `at` hold an entry that owns `path`: how many agents
+// may write it.
+function writers(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord, path: Field) -> UnsignedWord
+    effects { read(input) }
+    ensures result <= n
+{
+    let mutable cursor = at
+    let mutable count: UnsignedWord = 0
+    let mutable i: UnsignedWord = 0
+    while i < n
+        invariant count <= i and i <= n
+    {
+        let owns = fields(input, cursor)
+        if owns.ok == false { return count }
+        if may_write(input, owns, path) { count = count + 1 }
+        cursor = owns.stop
+        i = i + 1
+    }
+    count
+}
+
+// The write tools refuse a part a file that is not its own; a command it runs is not fenced. So
+// when the parts are back, every file changed since the cut is looked at: one that no part owns
+// is a stray, and the agent that cut is told, since nobody answers for it.
+//
+// Laws: a file some part may write is never a stray, and one no part may write always is.
+function stray(writers: UnsignedWord) -> Bool
+    ensures (if writers > 0 { result == false } else { result == true })
+    terminates
+{
+    writers == 0
+}
+
+// The changed files that no part owns. After `changed`: how many parts, and what each owns.
+function strays(input: &Slice<UInt8>, changed: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let parts = field(input, changed.stop)
+    if parts.ok == false { return }
+    let n = count(input, parts)
+    let mutable cursor = changed.at
+    let mutable i: UnsignedWord = 0
+    while i < changed.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if stray(writers(input, parts.stop, n, it)) { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}

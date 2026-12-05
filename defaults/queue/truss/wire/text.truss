@@ -100,3 +100,41 @@ function put_brief(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> 
     if line.len == 0 { say(&"\"\"") } else { put_clipped(&line, 0, line.len, 72) }
     release_storage(line)
 }
+
+// How many characters `bytes[lo..hi]` holds.
+function chars(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> UnsignedWord
+    effects { read(bytes) }
+{
+    let mutable at = lo
+    let mutable seen: UnsignedWord = 0
+    while at < hi and at < bytes.len {
+        if bytes[at] < 128 or bytes[at] >= 192 { seen = seen + 1 }
+        at = at + 1
+    }
+    seen
+}
+
+// Whether `bytes[lo..hi]` begins with `word`.
+function begins(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, word: &Slice<UInt8>) -> Bool
+    effects { read(bytes), read(word) }
+{
+    if hi < lo or hi - lo < word.len or hi > bytes.len { return false }
+    let mutable i: UnsignedWord = 0
+    while i < word.len {
+        if bytes[lo + i] != word[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+// Whether `word` stands somewhere in `bytes[lo..hi]`.
+function holds(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, word: &Slice<UInt8>) -> Bool
+    effects { read(bytes), read(word) }
+{
+    let mutable at = lo
+    while at < hi {
+        if begins(bytes, at, hi, word) { return true }
+        at = at + 1
+    }
+    false
+}

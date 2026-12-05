@@ -307,9 +307,11 @@ A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
   exists; a part with no law is held by the check alone, and a part with no file only reads and
   reports. It is a way of working, not a set of limits: how many parts, how large, and whether to
   cut at all are the agent's to judge. A cut is refused only when it would let agents undo each
-  other. It is proven ([`defaults/division/LAWS.bend`](defaults/division/LAWS.bend)) that no path
-  ever has two agents that may write it, that a part never owns more than the agent that cut,
-  that every law has one prover, that cutting ends, and that nothing else is asked of a cut.
+  other. Its decisions are written in Truss ([`defaults/division/truss`](defaults/division/truss)),
+  which checks as it builds that a cut is made only when no file is handed to two parts, no
+  part is handed what is not the cutter's, every law and name is given once and the tree is not
+  too deep, and that nothing else is asked of a cut. That no path then has two agents that may
+  write it is tested on generated cuts.
   `/default-agent` makes this session's model and thinking level what those agents run on
   (`/default-agent provider/id` names a model, `/default-agent same` follows each session again);
   `/division` shows the choice and sets either alone. Other settings go in

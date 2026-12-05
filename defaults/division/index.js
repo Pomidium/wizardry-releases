@@ -20,11 +20,12 @@
 // goes back to following each session. `/division` shows the choice and sets either one alone
 // (`/division model`, `/division thinking`). It is kept in ~/.wizardry/division.json.
 //
-// Every decision is made in Bend (division.bend, compiled to core.mjs) and the ones that must hold
-// for every cut are proven (LAWS.bend, PROOF.bend): no path ever has two agents that may write it,
-// a part never owns more than the agent that cut, every law has one prover, cutting ends, and
-// nothing else is asked of a cut. This file only does what Bend cannot: it starts the agents, stops
-// a write to a file an agent was not handed, and runs the check.
+// Every decision is made in Truss (truss/, built to bin/<target>/division), which checks as it
+// builds what a cut is refused for and nothing else: a tree too deep, a file handed to two, a
+// file that is not the cutter's, a law or a name given twice. That no path then has two agents
+// that may write it, and that a part never owns more than the agent that cut, is tested on
+// generated cuts. This file only does what Truss cannot: it starts the agents, stops a write to a
+// file an agent was not handed, and runs the check.
 //
 // Config (optional, in ~/.wizardry/division.json):
 //   { "depth": 3,             how many times a task may be cut on the way down, so that cutting ends
@@ -38,7 +39,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, relative, resolve } from 'node:path'
-import bend from './core.mjs'
+import { many, program } from '../../truss/ask.mjs'
 
 export const name = 'division'
 export const inject = ['plugins']
@@ -48,73 +49,72 @@ const PLACE = 'WIZARDRY_DIVISION'
 
 export const DEFAULTS = { depth: 3, timeoutMinutes: 60, model: '', thinking: '' }
 
-// ---- the crossing to Bend: arrays in, answers out, no decisions -------------------------------
-
-const list = (items) => items.reduceRight((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' })
-const array = (items) => { const out = []; for (let at = items; at.$ === 'Con'; at = at.tail) out.push(at.head); return out }
-const some = (value) => (value.$ === 'Some' ? value.value : undefined)
-const owns = (entries) => (entries ? { $: 'Only', entries: list(entries) } : { $: 'All' })
-const piece = ({ name, owns, laws }) => ({ $: 'Piece', name, owns: list(owns), laws: list(laws) })
-const ended = (result) => ({ $: 'Ended', code: Number.isInteger(result.code) && result.code >= 0 ? result.code : 1, stopped: result.failed ?? '' })
-const standing = (place) => (place ? { $: 'Half', depth: place.depth, name: place.name, owns: list(place.owns), laws: list(place.laws), check: place.check } : { $: 'Whole' })
+// The crossing to Truss: what is asked, as fields. No decisions.
+const { runs, said, listed } = program(import.meta.url, 'division')
+/** Whether the program answers on this machine. Where it does not, division stays out of the way. */
+export { runs }
+const bit = (value) => (value ? 1 : 0)
+/** What an agent owns: everything (undefined), or the entries it was handed. */
+const owned = (entries) => [bit(!entries), many(entries ?? [])]
+const piece = ({ name, owns, laws }) => [name, many(owns), many(laws)]
+/** How an agent or a check ended: the status it left, and why it was stopped early if it was. */
+const ended = (result) => [Number.isInteger(result.code) && result.code >= 0 ? result.code : 1, result.failed ?? '']
+const whole = (ms) => Math.max(0, Math.round(ms))
 
 export const core = {
   /** Whether an agent that owns `entries` (undefined: everything) may write `path`. */
-  may: (entries, path) => bend.may(owns(entries), path),
+  may: (entries, path) => said('may', owned(entries), path) === '1',
   /** Whether a cut is made: "Divide", or the reason it is not. */
-  judge(depth, limit, parent, pieces) {
-    const verdict = bend.judge(depth, limit, owns(parent), list(pieces.map(piece)))
-    return verdict.$ === 'Divide' ? 'Divide' : verdict.why.$
-  },
+  judge: (depth, limit, parent, pieces) => said('judge', depth, limit, owned(parent), pieces.length, pieces.map(piece)),
   /** Why a cut is not made, in words. */
-  why: (reason, depth) => bend.why({ $: reason }, depth),
-  refused: (why) => bend.refused(why),
+  why: (reason, depth) => said('why', reason, depth),
+  refused: (why) => said('refused', why),
   /** The names of the laws a Bend file declares. */
-  lawsIn: (text) => array(bend.laws_in(text)),
+  lawsIn: (text) => listed('laws_in', text),
   /** The laws named that no file declares. */
-  missing: (named, declared) => array(bend.missing(list(named), list(declared))),
-  lawsMissing: (names) => bend.laws_missing(list(names)),
-  /** A path as the laws take it, from where it is relative to the task; undefined outside it. */
-  entryOf: (rel, absolute, folder) => some(bend.entry_of(rel, absolute, folder)),
+  missing: (named, declared) => listed('missing', many(named), many(declared)),
+  lawsMissing: (names) => said('laws_missing', many(names)),
+  /** A path as the cut takes it, from where it is relative to the task; undefined outside it. */
+  entryOf: (rel, absolute, folder) => listed('entry_of', rel, bit(absolute), bit(folder))[0],
   /** What a half runs on: the user's choice, and otherwise what the session is on. */
-  runsOn: (choice, session) => bend.runs_on(choice ?? '', session ?? ''),
+  runsOn: (choice, session) => said('runs_on', choice ?? '', session ?? ''),
   /** The choice that is kept: "same" is none. */
-  kept: (value) => bend.kept(value),
+  kept: (value) => said('kept', value),
   /** The thinking levels a half can be given, and "same". */
-  levels: () => array(bend.levels()),
+  levels: () => listed('levels'),
   /** What /division was asked for, by its first word: "Show", "Model", "Thinking" or "Unclear". */
-  wants: (word) => bend.wants(word).$,
+  wants: (word) => said('wants', word),
   /** What /default-agent was asked for: "Current", "Follow" or "Named". */
-  agentWants: (word) => bend.agent_wants(word).$,
-  showing: (model, sessionModel, thinking, sessionThinking) => bend.showing(model ?? '', sessionModel ?? '', thinking ?? '', sessionThinking ?? ''),
+  agentWants: (word) => said('agent_wants', word),
+  showing: (model, sessionModel, thinking, sessionThinking) => said('showing', model ?? '', sessionModel ?? '', thinking ?? '', sessionThinking ?? ''),
   /** The options a half is started with. */
-  halfArgs: (model, sessionModel, thinking, sessionThinking) => array(bend.half_args(model ?? '', sessionModel ?? '', thinking ?? '', sessionThinking ?? '')),
+  halfArgs: (model, sessionModel, thinking, sessionThinking) => listed('half_args', model ?? '', sessionModel ?? '', thinking ?? '', sessionThinking ?? ''),
   /** A half's state while the other still works, and how it ended once it has. */
-  state: (result) => bend.state(ended(result)),
-  halfReport: (half, result) => bend.half_report(half.name, list(half.owns), list(half.laws), ended(result), Math.max(0, Math.round(result.ms)), result.out, result.err),
+  state: (result) => said('state', ended(result)),
+  halfReport: (half, result) => said('half_report', half.name, many(half.owns), many(half.laws), ended(result), whole(result.ms), result.out, result.err),
   /** Whether the halves fit, by how the check ended and what it printed. */
-  fits: (result, said) => bend.fits(ended(result), said),
-  joined: (ms, reports, looked, strays, check, fit, result, said) => bend.joined(Math.max(0, Math.round(ms)), list(reports), looked, list(strays), check, fit, result.failed ?? '', said),
+  fits: (result, printed) => said('fits', ended(result), printed) === '1',
+  joined: (ms, reports, looked, strays, check, fit, result, printed) =>
+    said('joined', whole(ms), many(reports), bit(looked), many(strays), check, bit(fit), result.failed ?? '', printed),
   /** The changed files that no part owns. */
-  strays: (changed, owns) => array(bend.strays(list(changed), list(owns.map(list)))),
-  stoppedEarly: () => bend.stopped_early(),
-  notYours: (path, name, entries) => bend.not_yours(path, name, list(entries)),
-  method: (place) => bend.method(standing(place)),
-  brief: (part, others, whole, check) =>
-    bend.brief(part.name, part.task, list(part.owns), list(part.laws),
-      list(others.map((other) => ({ $: 'Other', name: other.name, task: other.task, laws: list(other.laws) }))), whole ?? '', check),
-  describeDivision: () => bend.describe_division(),
-  describeSplit: () => bend.describe_split(),
+  strays: (changed, owns) => listed('strays', many(changed), owns.length, owns.map(many)),
+  stoppedEarly: () => said('stopped_early'),
+  notYours: (path, name, entries) => said('not_yours', path, name, many(entries)),
+  method: (place) => said('method', bit(place), place?.depth ?? 0, place?.name ?? '', many(place?.owns ?? []), many(place?.laws ?? []), place?.check ?? ''),
+  brief: (part, others, task, check) =>
+    said('brief', part.name, part.task, many(part.owns), many(part.laws), others.length, others.map((other) => [other.name, other.task, many(other.laws)]), task ?? '', check),
+  describeDivision: () => said('describe_division'),
+  describeSplit: () => said('describe_split'),
 }
 
 // ---- files: what only Node can say ------------------------------------------------------------
 
-/** A path as Bend takes it: relative to the root, "/" between names, a folder ending in "/". Undefined when outside the root. */
+/** A path as the cut takes it: relative to the root, "/" between names, a folder ending in "/". Undefined when outside the root. */
 export function entry(root, path, folder) {
   const absolute = isAbsolute(path) ? path : resolve(root, path)
   const rel = relative(root, absolute)
   const isFolder = folder ?? (/[\\/]$/.test(path) || (existsSync(absolute) && statSync(absolute).isDirectory()))
-  // Whether it is inside, and how it is written, is decided in Bend.
+  // Whether it is inside, and how it is written, is decided in Truss.
   return core.entryOf(rel, isAbsolute(rel), isFolder)
 }
 
@@ -137,7 +137,7 @@ export function declaredLaws(root) {
       if (item.isDirectory()) {
         try { walk(path, depth + 1) } catch {}
       } else if (item.name.endsWith('.bend')) {
-        // Which lines declare a law is decided in Bend.
+        // Which lines declare a law is decided in Truss.
         try { for (const law of core.lawsIn(readFileSync(path, 'utf8'))) laws.add(law) } catch {}
       }
     }
@@ -214,6 +214,7 @@ function run(command, args, { cwd, env, timeoutMs, signal, shell }) {
 }
 
 export function apply(ctx, config) {
+  if (!runs) return
   const home = ctx.plugins.home
   let saved = {}
   try { saved = JSON.parse(readFileSync(join(home, 'division.json'), 'utf8')) } catch {}

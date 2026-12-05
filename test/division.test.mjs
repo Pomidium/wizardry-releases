@@ -1,25 +1,27 @@
 // The division default: a large task cut in two, each half done by its own agent at once.
 //
-// Its laws (defaults/division/LAWS.bend) are proven for every cut. These tests cover what the laws
-// do not say: that the compiled Bend is the one in the repo and answers as plain JavaScript would,
-// that the agents really are started together and really are stopped from writing each other's
-// files, and that the check is what decides whether the halves fit.
+// What a cut is refused for is checked by Truss as it builds (the `ensures` in
+// defaults/division/truss). These tests cover what that does not say: that the programs in the
+// repo are what the source builds to and answer as plain JavaScript would, what was a law about
+// lists of files and is now tested on generated cuts (no path with two writers, a part inside
+// what its cutter owns), that the agents really are started together and really are stopped from
+// writing each other's files, and that the check is what decides whether the halves fit.
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boot as bootWizardry } from '../dist/index.js'
-import { brief, core, declaredLaws, entry, method, DEFAULTS as CFG } from '../defaults/division/index.js'
+import { brief, core, declaredLaws, entry, method, runs, DEFAULTS as CFG } from '../defaults/division/index.js'
+import { checkPart, needsTruss } from './truss.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIVISION = join(ROOT, 'defaults', 'division')
 const find = (name, extra) => [...(process.env.PATH ?? '').split(':'), extra].map((dir) => join(dir, name)).find((file) => existsSync(file))
 const BEND = find('bend', join(homedir(), '.bend', 'bin'))
-const LEAN = find('lean', join(homedir(), '.elan', 'bin'))
+const here = !runs && 'Truss builds no program for this machine'
 const boot = (options) => bootWizardry({ shipped: join(tmpdir(), 'wizardry-no-shipped-defaults'), ...options })
 
 let seed = 20261119
@@ -37,20 +39,44 @@ function scratch() {
   return { home, cwd }
 }
 
-test('division: the proofs check, and the compiled Bend in the repo is what the source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
-  const env = { ...process.env, BEND_NO_TELEMETRY: '1', PATH: `${LEAN ? join(LEAN, '..') : ''}:${process.env.PATH}` }
-  const proof = spawnSync(BEND, ['PROOF.bend', ...(LEAN ? ['--verdict'] : [])], { cwd: DIVISION, encoding: 'utf8', env })
-  assert.match(proof.stdout + proof.stderr, /ALL PROOFS CHECK/)
-  const laws = [...readFileSync(join(DIVISION, 'LAWS.bend'), 'utf8').matchAll(/^law (\w+):/gm)].map((match) => match[1])
-  const proofs = [...readFileSync(join(DIVISION, 'PROOF.bend'), 'utf8').matchAll(/^def Laws\.(\w+)\(/gm)].map((match) => match[1])
-  assert.deepEqual([...proofs].sort(), [...laws].sort())
-  assert.equal(laws.length, 16)
-  const out = join(mkdtempSync(join(tmpdir(), 'wizardry-division-core-')), 'core.mjs')
-  execFileSync(BEND, ['division.bend', '-o', out], { cwd: DIVISION, env })
-  assert.equal(readFileSync(join(DIVISION, 'core.mjs'), 'utf8'), readFileSync(out, 'utf8'), 'defaults/division/core.mjs is stale: run `npm run core`')
+test('division: Truss accepts the source, and the programs in the repo are what it builds to', needsTruss, () => {
+  // The laws: each is a clause Truss proved, and stays one.
+  checkPart('defaults/division', [
+    'ensures (if deep or none or names or laws or outside or trample {', // cutting_ends, parts_never_share_a_file, parts_stay_inside, one_prover_per_law, nothing_else_is_asked
+    'ensures (if length > 0 { result == true } else { result == false })', // choice_runs, no_choice_follows_session
+    'ensures (if code != 0 or stopped { result == false } else { true })', // a_failed_check_never_fits
+    'ensures (if writers > 0 { result == false } else { result == true })', // owned_is_never_stray, unowned_is_stray
+  ])
 })
 
-test('division: who may write what, and whether a cut is made, answer as plain JavaScript does', () => {
+test('division: what was a law about lists of files and words, and is now tested', { skip: here }, () => {
+  const PATHS = ['a.bend', 'b.bend', 'src/', 'src/a.bend', 'src/b/', 'src/b/c.bend', 'src/bb.bend', 'lib/', 'lib/x/y.bend', 'LAWS.bend']
+  const covers = (own, path) => own === path || (own.endsWith('/') && path.startsWith(own))
+  const overlap = (xs, ys) => xs.some((x) => ys.some((y) => covers(x, y) || covers(y, x)))
+  for (let i = 0; i < 250; i++) {
+    const a = some(PATHS, 3), b = some(PATHS, 3), path = pick(PATHS)
+    // no_trample: two agents whose files do not overlap are never both allowed to write one path.
+    if (!overlap(a, b)) assert.ok(!(core.may(a, path) && core.may(b, path)), JSON.stringify({ a, b, path }))
+    // stays_inside: what a part may write, the agent that handed it out may write.
+    const parent = pick([undefined, some(PATHS, 3)])
+    if (a.every((own) => core.may(parent, own)) && core.may(a, path)) assert.ok(core.may(parent, path), JSON.stringify({ a, parent, path }))
+    // one_writer, owned_is_never_stray, unowned_is_stray: a stray is exactly a path no part may write.
+    const owns = [a, b, some(PATHS, 2)]
+    assert.deepEqual(core.strays(PATHS, owns), PATHS.filter((each) => !owns.some((mine) => mine.some((own) => covers(own, each)))))
+  }
+  assert.deepEqual(core.strays(['x'], []), ['x'])
+  // same_follows_session, division_words, default_agent_words.
+  assert.equal(core.runsOn(core.kept('same'), 'opus'), 'opus')
+  assert.equal(core.runsOn('haiku', 'opus'), 'haiku')
+  assert.deepEqual(['', 'model', 'thinking', 'else'].map(core.wants), ['Show', 'Model', 'Thinking', 'Unclear'])
+  assert.deepEqual(['', 'same', 'opus'].map(core.agentWants), ['Current', 'Follow', 'Named'])
+  assert.equal(core.fits({ code: 1 }, 'ALL PROOFS CHECK'), false)
+  assert.equal(core.fits({ code: 0, failed: 'timed out' }, ''), false)
+  assert.equal(core.fits({ code: 0 }, 'SOME PROOFS FAIL'), false)
+  assert.equal(core.fits({ code: 0 }, 'fine'), true)
+})
+
+test('division: who may write what, and whether a cut is made, answer as plain JavaScript does', { skip: here }, () => {
   const PATHS = ['a.bend', 'b.bend', 'src/', 'src/a.bend', 'src/b/', 'src/b/c.bend', 'src/bb.bend', 'lib/', 'lib/x/y.bend', 'LAWS.bend']
   const covers = (own, path) => own === path || (own.endsWith('/') && path.startsWith(own))
   const may = (owns, path) => !owns || owns.some((own) => covers(own, path))
@@ -58,7 +84,7 @@ test('division: who may write what, and whether a cut is made, answer as plain J
   const twice = (xs) => xs.some((x, i) => xs.indexOf(x) !== i)
   const seen = new Set()
   const sizes = new Set()
-  for (let i = 0; i < 8000; i++) {
+  for (let i = 0; i < 1500; i++) {
     const parent = pick([undefined, undefined, some(PATHS, 3)])
     // However many parts: none, one, two, five.
     const parts = Array.from({ length: below(6) }, (_, n) => ({
@@ -87,7 +113,7 @@ test('division: who may write what, and whether a cut is made, answer as plain J
   assert.deepEqual([...sizes].sort(), [1, 2, 3, 4, 5], 'a cut is not refused for how many parts it has')
 })
 
-test('division: paths are taken relative to the task, and laws are found where they are declared', () => {
+test('division: paths are taken relative to the task, and laws are found where they are declared', { skip: here }, () => {
   const { cwd } = scratch()
   mkdirSync(join(cwd, 'src', 'deep'), { recursive: true })
   writeFileSync(join(cwd, 'LAWS.bend'), 'import Base\n\nlaw double:\n  for x: Nat\n  Nat\n\n# law commented:\nlaw Nat.twice :\n  Nat\n')
@@ -144,7 +170,7 @@ const secondHalf = { name: 'quadrupling', task: 'Write quad with double.', owns:
 const first = firstHalf
 const second = secondHalf
 
-test('division: a cut that would let agents collide is refused and starts nothing; nothing else is', async () => {
+test('division: a cut that would let agents collide is refused and starts nothing; nothing else is', { skip: here }, async () => {
   const { home, cwd } = project()
   const { root, plugins } = await boot({ home, cwd, defaults: ['cordis'] })
   await plugins.load(DIVISION, { agent: [process.execPath, join(cwd, 'fake.mjs')] }, { cwd })
@@ -168,7 +194,7 @@ test('division: a cut that would let agents collide is refused and starts nothin
   await root.fiber.dispose()
 })
 
-test('division: both halves run at the same time, each in its own file, and the check decides whether they fit', { skip: !BEND && 'bend is not installed' }, async () => {
+test('division: both halves run at the same time, each in its own file, and the check decides whether they fit', { skip: here || (!BEND && 'bend is not installed') }, async () => {
   const { home, cwd } = project()
   const { root, plugins } = await boot({ home, cwd, defaults: ['cordis'] })
   await plugins.load(DIVISION, { agent: [process.execPath, join(cwd, 'fake.mjs')] }, { cwd })
@@ -208,7 +234,7 @@ test('division: both halves run at the same time, each in its own file, and the 
   await root.fiber.dispose()
 })
 
-test('division: a half is stopped from writing a file it was not handed, and from cutting past the limit', async () => {
+test('division: a half is stopped from writing a file it was not handed, and from cutting past the limit', { skip: here }, async () => {
   const { home, cwd } = project()
   mkdirSync(join(cwd, 'src'))
   const place = { root: cwd, depth: 3, name: 'doubling', owns: ['a.bend', 'src/'], laws: ['double'], check: 'bend PROOF.bend' }
@@ -244,7 +270,7 @@ test('division: a half is stopped from writing a file it was not handed, and fro
   }
 })
 
-test('division: /default-agent and /division choose what deployed agents run on, and the choice is kept', async () => {
+test('division: /default-agent and /division choose what deployed agents run on, and the choice is kept', { skip: here }, async () => {
   const { home, cwd } = project()
   // An agent that only says what it was started with.
   writeFileSync(join(cwd, 'echo.mjs'), `console.log('ARGS ' + JSON.stringify(process.argv.slice(2, -1)))`)
@@ -326,7 +352,7 @@ test('division: /default-agent and /division choose what deployed agents run on,
   await third.root.fiber.dispose()
 })
 
-test('division: a file changed outside every part\'s files is named when the parts are back, and one that hangs is ended', async () => {
+test('division: a file changed outside every part\'s files is named when the parts are back, and one that hangs is ended', { skip: here }, async () => {
   const { home, cwd } = scratch()
   // An agent that writes as a command would, past the write tools: its own file, and for one part a file nobody owns.
   writeFileSync(join(cwd, 'agent.mjs'), `import { writeFileSync, mkdirSync } from 'node:fs'

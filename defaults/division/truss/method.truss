@@ -1,0 +1,174 @@
+// The method: what `division` returns, and what a part is told. It is a way of working, not a
+// set of limits: how many parts, how large, and whether to cut at all are the agent's to judge.
+
+// A line that is not the first of what is said.
+function line(text: &Slice<UInt8>) -> ()
+    effects { read(text), write_stdout }
+{
+    write_byte('\n')
+    say(text)
+}
+
+// What a part is told of where it stands; nothing but one line for the agent with the whole task.
+function standing(input: &Slice<UInt8>, half: Bool, depth: UnsignedWord, name: Field, owns: Fields, laws: Fields, check: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if half == false {
+        line(&"You have the whole task: every file is yours to hand out.")
+        return
+    }
+    line(&"You are a part of a divided task, ")
+    put_number(depth)
+    say(&" cut")
+    if depth != 1 { say(&"s") }
+    say(&" down: \"")
+    put(input, name.at, name.stop)
+    say(&"\".")
+    line(&"Files you own: ")
+    listed(input, owns)
+    line(&"Laws you must prove: ")
+    listed(input, laws)
+    line(&"The check: ")
+    if check.stop > check.at { put(input, check.at, check.stop) } else { say(&"(none)") }
+}
+
+function method(input: &Slice<UInt8>, half: Bool, depth: UnsignedWord, name: Field, owns: Fields, laws: Fields, check: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"DIVISION: a task cut into parts, each done by its own agent at the same time.\n")
+    standing(input, half, depth, name, owns, laws, check)
+    line(&"")
+    line(&"When it helps")
+    line(&"- When the parts can go on at the same time without waiting for each other, and what one needs")
+    line(&"  of another can be said plainly beforehand. Cut where little crosses.")
+    line(&"- An agent starts from nothing and costs a start, so a part should be worth one. How many parts")
+    line(&"  and how large is yours to judge: two, five, one for the part you would rather not hold in")
+    line(&"  your own context. Work you can simply do is done faster by doing it.")
+    line(&"- A part that owns no file only reads and reports: finding something out can be a part too.")
+    line(&"")
+    line(&"How to cut")
+    line(&"1. Give each part a name, a task said in full, and the files that are its own. Create the files")
+    line(&"   or folders first if that makes the cut clearer. No file may be in two parts.")
+    line(&"2. Say what crosses between parts. The strongest way is Bend laws in a file you keep (call")
+    line(&"   `bend` for the language): a `law` with only a type is a signature one part provides, a `law`")
+    line(&"   with an equation is what the others may count on, and each law is given to the one part")
+    line(&"   that proves it, in a file of its own (`import ./LAWS.bend as L`, `def L.name(..): ...`).")
+    line(&"   Where laws do not fit the work (prose, configuration, another language), say it in the tasks")
+    line(&"   and give a check that tells whether the parts fit: a test run, a build, a script.")
+    line(&"3. Call `division_split` with the parts. They all run now, in this directory, and you get each")
+    line(&"   one's report and the result of the check when all are back.")
+    line(&"")
+    line(&"What holds while the parts work (division refuses a cut that would break it)")
+    line(&"- A part may write only the files it was handed, and no file is handed to two.")
+    line(&"- A part may count on every law at the cut, proven or not: another part is proving it now.")
+    line(&"  Until it has, the checker reports that def as missing; that is expected.")
+    line(&"- A part does not change a law. If one cannot be proven as written, it stops and says why, and")
+    line(&"  the agent that cut decides: that is you, for your own cut.")
+    line(&"- A part may cut again among its own files, and so may its parts.")
+    line(&"")
+    line(&"When the parts are back")
+    line(&"- Every file is yours again. If the check fails, read what each part said: repair it yourself")
+    line(&"  when it is small, change what crosses and cut again when that was wrong.")
+}
+
+// What a part is told. It starts from nothing, so everything it needs is here. After the laws:
+// how many other parts, and of each its name, its task and its laws; then the whole task and
+// the check.
+function brief(input: &Slice<UInt8>, name: Field, task: Field, owns: Fields, laws: Fields, others_at: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let others = field(input, others_at)
+    if others.ok == false { return }
+    let others_n = count(input, others)
+    say(&"You are one part of a larger task that was cut into parts, each done by its own agent.")
+    line(&"")
+    line(&"Your part: ")
+    put(input, name.at, name.stop)
+    line(&"")
+    put(input, task.at, task.stop)
+    line(&"")
+    // Past the other parts, to the whole task and the check.
+    let mutable cursor = others.stop
+    let mutable i: UnsignedWord = 0
+    while i < others_n {
+        let other = field(input, cursor)
+        let its_task = field(input, other.stop)
+        let its_laws = fields(input, its_task.stop)
+        if other.ok == false or its_task.ok == false or its_laws.ok == false { return }
+        cursor = its_laws.stop
+        i = i + 1
+    }
+    let whole = field(input, cursor)
+    if whole.ok == false { return }
+    let check = field(input, whole.stop)
+    if check.ok == false { return }
+    if whole.stop > whole.at {
+        line(&"The whole task, so you know what yours is part of:")
+        line(&"")
+        put(input, whole.at, whole.stop)
+        line(&"")
+    }
+    if others_n > 0 {
+        line(&"The other parts, which are not yours to do and are being done right now in this same directory:")
+        cursor = others.stop
+        i = 0
+        while i < others_n {
+            let other = field(input, cursor)
+            let its_task = field(input, other.stop)
+            let its_laws = fields(input, its_task.stop)
+            if other.ok == false or its_task.ok == false or its_laws.ok == false { return }
+            line(&"- \"")
+            put(input, other.at, other.stop)
+            say(&"\": ")
+            put(input, its_task.at, its_task.stop)
+            if its_laws.n > 0 {
+                say(&" It proves: ")
+                put_joined(input, its_laws, &", ")
+            }
+            cursor = its_laws.stop
+            i = i + 1
+        }
+        line(&"")
+    }
+    if owns.n == 0 {
+        line(&"You own no file: read whatever you need, write nothing, and put what you find in your reply.")
+        line(&"")
+    } else {
+        line(&"Files you own: ")
+        put_joined(input, owns, &", ")
+        line(&"You may create and change only these (a name ending in \"/\" is a folder and everything in it). You may read anything. A write anywhere else is refused.")
+        line(&"")
+    }
+    if laws.n > 0 {
+        line(&"Laws you must prove: ")
+        put_joined(input, laws, &", ")
+        line(&"They are declared in the .bend files here. Prove each with a def of the same name in a file you own (call the `bend` action first if you have not used Bend).")
+        line(&"Laws another part is proving are named above: count on them as if they were proven, and on any signature among them as if it were written. Until that part is done the checker reports those defs as missing, which is expected and not yours to fix.")
+        line(&"Do not change a law. If one of yours cannot be proven as written, or you need something nothing gives you, stop and say exactly what and why.")
+        line(&"")
+    }
+    if check.stop > check.at {
+        line(&"Check your work with: ")
+        put(input, check.at, check.stop)
+    }
+    line(&"If your part turns out to hold work that would go faster as parts of its own, you may cut again among your files (call `division` for how). That is yours to judge.")
+    line(&"")
+    line(&"When you are done, reply with what you did, what is proven or checked, and anything the agent that cut the task needs to know. That reply is all it will see of your work besides the files.")
+}
+
+// The actions, as the agent reads them in its tool list.
+function describe_division() -> ()
+    effects { write_stdout }
+{
+    say(&"A way to deploy agents on a task: cut it into parts that separate agents do at the same time, each owning its own files, ")
+    say(&"with what crosses between parts said beforehand, best as Bend laws. ")
+    say(&"Returns the method and puts division_split in front of you from the next step. Whether to cut at all is yours to judge.")
+}
+
+function describe_split() -> ()
+    effects { write_stdout }
+{
+    say(&"Cut the task you have into parts and run them all now, each as its own agent in this directory. ")
+    say(&"Returns when every part is back, with what each said and the result of the check. ")
+    say(&"Refused, with the reason, only when two parts would own the same file, a part is handed a file that is not yours, a law is given to two parts, or two parts share a name.")
+}

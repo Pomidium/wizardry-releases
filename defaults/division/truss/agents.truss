@@ -1,0 +1,96 @@
+// What the agents run on: what the user chose with /default-agent or /division, and otherwise
+// what the session is on.
+
+// Whether a choice is one. Law: a model or thinking level that was chosen is what the agents
+// run on, whatever the session is on; with no choice, they run on what the session is on.
+function chosen(length: UnsignedWord) -> Bool
+    ensures (if length > 0 { result == true } else { result == false })
+    terminates
+{
+    length > 0
+}
+
+// What a part's agent runs on.
+function runs_on(input: &Slice<UInt8>, choice: Field, session: Field) -> Field
+    effects { read(input) }
+{
+    if chosen(choice.stop - choice.at) { choice } else { session }
+}
+
+// The choice that is kept: "same" is no choice, the agents follow the session again.
+function kept(input: &Slice<UInt8>, value: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if is(input, value, &"same") == false { put(input, value.at, value.stop) }
+}
+
+// The thinking levels an agent can be given, and "same".
+function levels() -> ()
+    effects { write_stdout }
+{
+    put_word(&"same")
+    put_word(&"off")
+    put_word(&"minimal")
+    put_word(&"low")
+    put_word(&"medium")
+    put_word(&"high")
+    put_word(&"xhigh")
+    put_word(&"max")
+}
+
+// What /division was asked for, by its first word: nothing shows the choices, "model" and
+// "thinking" set one.
+function wants(input: &Slice<UInt8>, word: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if word.stop <= word.at { say(&"Show") } else if is(input, word, &"model") { say(&"Model") } else if is(input, word, &"thinking") {
+        say(&"Thinking")
+    } else { say(&"Unclear") }
+}
+
+// What /default-agent was asked for: nothing takes the session's setup, "same" takes the choice
+// back, and anything else names a model.
+function agent_wants(input: &Slice<UInt8>, word: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if word.stop <= word.at { say(&"Current") } else if is(input, word, &"same") { say(&"Follow") } else { say(&"Named") }
+}
+
+function option(input: &Slice<UInt8>, flag: &Slice<UInt8>, value: Field) -> ()
+    effects { read(input), read(flag), write_stdout }
+{
+    if value.stop <= value.at { return }
+    put_word(flag)
+    put_field(input, value.at, value.stop)
+}
+
+// The options a part's agent is started with, so that it runs on the user's choice, or else on
+// what the session is on.
+function half_args(input: &Slice<UInt8>, model: Field, session_model: Field, thinking: Field, session_thinking: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    option(input, &"--model", runs_on(input, model, session_model))
+    option(input, &"--thinking", runs_on(input, thinking, session_thinking))
+}
+
+function showing_line(input: &Slice<UInt8>, what: &Slice<UInt8>, choice: Field, session: Field) -> ()
+    effects { read(input), read(what), write_stdout }
+{
+    let on = runs_on(input, choice, session)
+    say(&"  ")
+    say(what)
+    say(&": ")
+    if on.stop <= on.at { say(&"Pi's default") } else { put(input, on.at, on.stop) }
+    if choice.stop <= choice.at { say(&" (the same as this session)") } else { say(&" (chosen)") }
+}
+
+// What /division and /default-agent show.
+function showing(input: &Slice<UInt8>, model: Field, session_model: Field, thinking: Field, session_thinking: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"The agents you deploy run on\n")
+    showing_line(input, &"model", model, session_model)
+    write_byte('\n')
+    showing_line(input, &"thinking", thinking, session_thinking)
+    say(&"\n/default-agent makes this session's model and thinking level theirs; /default-agent same follows each session again.")
+}

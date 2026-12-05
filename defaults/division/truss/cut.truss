@@ -1,0 +1,163 @@
+// Whether a cut is made. How large a part should be and how many there are is the judgment of
+// the agent that cuts. What is refused is only what would let agents undo each other or never
+// end: two parts with one name, a law given to two, a file a part does not have to hand out, a
+// file handed to two, and a tree already as deep as it may get.
+
+enum Verdict { Divide, TooDeep, NoParts, SameName, SharedLaw, Outside, Trample }
+
+// The verdict, from what was found wrong with the cut.
+//
+// Laws: a cut is made only while the tree is not yet as deep as it may get (cutting ends), only
+// when no two parts own a file in common, only when every part owns what the cutter may write,
+// and only when no law and no name is given twice. And nothing else is asked of a cut: with
+// none of these wrong, and a part to hand out, it is made.
+function verdict(deep: Bool, none: Bool, names: Bool, laws: Bool, outside: Bool, trample: Bool) -> Verdict
+    ensures (if deep or none or names or laws or outside or trample {
+            match result {
+                Divide => false, TooDeep => true, NoParts => true, SameName => true,
+                SharedLaw => true, Outside => true, Trample => true,
+            }
+        } else {
+            match result {
+                Divide => true, TooDeep => false, NoParts => false, SameName => false,
+                SharedLaw => false, Outside => false, Trample => false,
+            }
+        })
+    terminates
+{
+    if deep { return Verdict.TooDeep }
+    if none { return Verdict.NoParts }
+    if names { return Verdict.SameName }
+    if laws { return Verdict.SharedLaw }
+    if outside { return Verdict.Outside }
+    if trample { return Verdict.Trample }
+    Verdict.Divide
+}
+
+// One part of a cut: what it is called, the files it owns, and the laws it must prove. Either
+// list may be empty: a part that owns nothing only reads and reports, and a part with no law is
+// checked by the check alone.
+record Piece {
+    ok: Bool,
+    name: Field,
+    owns: Fields,
+    laws: Fields,
+    stop: UnsignedWord,
+}
+
+function piece(input: &Slice<UInt8>, at: UnsignedWord) -> Piece
+    effects { read(input) }
+{
+    let name = field(input, at)
+    let owns = fields(input, name.stop)
+    let laws = fields(input, owns.stop)
+    Piece { ok: name.ok and owns.ok and laws.ok, name: name, owns: owns, laws: laws, stop: laws.stop }
+}
+
+// Whether a name, or a law, is given to two of the `n` parts that begin at `at`.
+function twice(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord, of_laws: Bool) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = piece(input, cursor)
+        if it.ok == false { return false }
+        if of_laws {
+            // A law of this part that stands again later in its own list, or in a later part's.
+            let mutable law_at = it.laws.at
+            let mutable k: UnsignedWord = 0
+            while k < it.laws.n {
+                let law = field(input, law_at)
+                if law.ok == false { return false }
+                if among(input, Fields { ok: true, n: it.laws.n - k - 1, at: law.stop, stop: it.laws.stop }, law) { return true }
+                let mutable later = it.stop
+                let mutable j = i + 1
+                while j < n {
+                    let other = piece(input, later)
+                    if other.ok == false { return false }
+                    if among(input, other.laws, law) { return true }
+                    later = other.stop
+                    j = j + 1
+                }
+                law_at = law.stop
+                k = k + 1
+            }
+        } else {
+            let mutable later = it.stop
+            let mutable j = i + 1
+            while j < n {
+                let other = piece(input, later)
+                if other.ok == false { return false }
+                if same(input, other.name, it.name) { return true }
+                later = other.stop
+                j = j + 1
+            }
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether a part is handed something that is not the parent's to hand out.
+function any_outside(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord, all: Bool, parent: Fields) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = piece(input, cursor)
+        if it.ok == false { return false }
+        if inside(input, it.owns, all, parent) == false { return true }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether two parts own a file in common.
+function any_shared(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = piece(input, cursor)
+        if it.ok == false { return false }
+        let mutable later = it.stop
+        let mutable j = i + 1
+        while j < n {
+            let other = piece(input, later)
+            if other.ok == false { return false }
+            if overlap(input, it.owns, other.owns) { return true }
+            later = other.stop
+            j = j + 1
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether a task is cut here, into however many parts it was cut.
+function judge(input: &Slice<UInt8>, depth: UnsignedWord, limit: UnsignedWord, all: Bool, parent: Fields, at: UnsignedWord, n: UnsignedWord) -> Verdict
+    effects { read(input) }
+{
+    verdict(depth >= limit, n == 0, twice(input, at, n, false), twice(input, at, n, true),
+        any_outside(input, at, n, all, parent), any_shared(input, at, n))
+}
+
+function put_verdict(it: Verdict) -> ()
+    effects { write_stdout }
+{
+    match it {
+        Divide => say(&"Divide"),
+        TooDeep => say(&"TooDeep"),
+        NoParts => say(&"NoParts"),
+        SameName => say(&"SameName"),
+        SharedLaw => say(&"SharedLaw"),
+        Outside => say(&"Outside"),
+        Trample => say(&"Trample"),
+    }
+}

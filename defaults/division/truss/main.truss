@@ -1,0 +1,146 @@
+// division's decisions.
+//
+// A task is cut into parts, each part is handed to its own agent, and a part may be cut again.
+// What keeps the agents out of each other's way is decided here: which files each may write, which
+// laws each must prove, and whether a cut can be made at all. How many parts there are and how
+// large each is are the cutting agent's to judge, and nothing here refuses a cut for them.
+//
+// The host (../index.js) asks one thing per run and then starts the agents; wire/wire.truss says how.
+
+// What is asked with no more than texts and yes or no: up to four fields after its name.
+function simple(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field, d: Field) -> Bool
+    effects { read(input), write_stdout }
+{
+    if is(input, op, &"why") { why(reason(input, a), count(input, b)); return true }
+    if is(input, op, &"refused") { refused(input, a); return true }
+    if is(input, op, &"laws_in") { laws_in(input, a); return true }
+    if is(input, op, &"entry_of") { entry_of(input, a, yes(input, b), yes(input, c)); return true }
+    if is(input, op, &"runs_on") {
+        let on = runs_on(input, a, b)
+        put(input, on.at, on.stop)
+        return true
+    }
+    if is(input, op, &"kept") { kept(input, a); return true }
+    if is(input, op, &"wants") { wants(input, a); return true }
+    if is(input, op, &"agent_wants") { agent_wants(input, a); return true }
+    if is(input, op, &"showing") { showing(input, a, b, c, d); return true }
+    if is(input, op, &"half_args") { half_args(input, a, b, c, d); return true }
+    if is(input, op, &"state") { state(input, count(input, a), b); return true }
+    if is(input, op, &"fits") {
+        put_bool(fits(count(input, a), b.stop > b.at, holds(input, c.at, c.stop, &"SOME PROOFS FAIL")))
+        return true
+    }
+    false
+}
+
+// The field at `at`, or an empty one where the input has ended: what is asked says how many it reads.
+function maybe(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let it = field(input, at)
+    if it.ok { it } else { Field { ok: true, at: at, stop: at } }
+}
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"division"); return 0 }
+    if is(input, op, &"levels") { levels(); return 0 }
+    if is(input, op, &"stopped_early") {
+        say(&"Stopped: the parts were ended before they finished. What they wrote so far is in their files.")
+        return 0
+    }
+    if is(input, op, &"describe_division") { describe_division(); return 0 }
+    if is(input, op, &"describe_split") { describe_split(); return 0 }
+    let a = maybe(input, op.stop)
+    let b = maybe(input, a.stop)
+    let c = maybe(input, b.stop)
+    let d = maybe(input, c.stop)
+    if simple(input, op, a, b, c, d) { return 0 }
+    if is(input, op, &"may") {
+        // Whether it owns everything, what it owns, the path.
+        let entries = fields(input, a.stop)
+        let path = field(input, entries.stop)
+        if entries.ok == false or path.ok == false { return 64 }
+        put_bool(may(input, yes(input, a), entries, path))
+        return 0
+    }
+    if is(input, op, &"judge") {
+        // How deep, how deep at most, whether the cutter owns everything, what it owns, the parts.
+        let parent = fields(input, c.stop)
+        let parts = field(input, parent.stop)
+        if parent.ok == false or parts.ok == false { return 64 }
+        put_verdict(judge(input, count(input, a), count(input, b), yes(input, c), parent, parts.stop, count(input, parts)))
+        return 0
+    }
+    if is(input, op, &"method") {
+        // Whether it is a part, how deep, its name, what it owns, its laws, the check.
+        let owns = fields(input, c.stop)
+        let laws = fields(input, owns.stop)
+        let check = field(input, laws.stop)
+        if owns.ok == false or laws.ok == false or check.ok == false { return 64 }
+        method(input, yes(input, a), count(input, b), c, owns, laws, check)
+        return 0
+    }
+    if is(input, op, &"brief") {
+        // Its name, its task, what it owns, its laws; then the other parts, the whole task and the check.
+        let owns = fields(input, b.stop)
+        let laws = fields(input, owns.stop)
+        if owns.ok == false or laws.ok == false { return 64 }
+        brief(input, a, b, owns, laws, laws.stop)
+        return 0
+    }
+    if is(input, op, &"half_report") {
+        // Its name, what it owns, its laws, the status it left, why it was stopped, how long it took, what it said.
+        let owns = fields(input, a.stop)
+        let laws = fields(input, owns.stop)
+        let code = field(input, laws.stop)
+        let stopped = field(input, code.stop)
+        let ms = field(input, stopped.stop)
+        let out = field(input, ms.stop)
+        let err = field(input, out.stop)
+        if owns.ok == false or laws.ok == false or code.ok == false or stopped.ok == false or ms.ok == false or out.ok == false or err.ok == false { return 64 }
+        half_report(input, a, owns, laws, Ended { code: count(input, code), stopped: stopped, ms: count(input, ms) }, out, err)
+        return 0
+    }
+    if is(input, op, &"not_yours") {
+        let owns = fields(input, b.stop)
+        if owns.ok == false { return 64 }
+        not_yours(input, a, b, owns)
+        return 0
+    }
+    if is(input, op, &"joined") {
+        let reports = fields(input, a.stop)
+        let looked = field(input, reports.stop)
+        let strayed = fields(input, looked.stop)
+        let check = field(input, strayed.stop)
+        let fit = field(input, check.stop)
+        let stopped = field(input, fit.stop)
+        let said = field(input, stopped.stop)
+        if reports.ok == false or looked.ok == false or strayed.ok == false or check.ok == false or fit.ok == false or stopped.ok == false or said.ok == false { return 64 }
+        joined(input, count(input, a), reports, yes(input, looked), strayed, Check { check: check, fit: yes(input, fit), stopped: stopped, said: said })
+        return 0
+    }
+    // The rest begin with a list.
+    let first = fields(input, op.stop)
+    if first.ok == false { return 64 }
+    if is(input, op, &"laws_missing") { laws_missing(input, first); return 0 }
+    if is(input, op, &"strays") { strays(input, first); return 0 }
+    if is(input, op, &"missing") {
+        let declared = fields(input, first.stop)
+        if declared.ok == false { return 64 }
+        missing(input, first, declared)
+        return 0
+    }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}

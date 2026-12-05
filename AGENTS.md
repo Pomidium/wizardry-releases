@@ -111,7 +111,7 @@ Read in this order:
 | `src/keep.ts` | `wizardry export` and `wizardry delete`, and the `export` event plugins answer |
 | `src/look.ts` | Header, themes, how calls and results render |
 | `defaults/*.js` | The shipped default plugins; `bend.js` is the example of a skill as an action |
-| `defaults/division/` | The division default: `division.bend` (who may write what, whether a cut is made, what each agent is told, whether the parts fit), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which starts the agents |
+| `defaults/division/` | The division default, in Truss: `truss/` (`owns.truss` who may write what and which changed files are strays, `cut.truss` whether a cut is made, `laws.truss` the laws a Bend file declares and a path as the cut takes it, `agents.truss` what the agents run on, `said.truss` what is said of a cut and of how the parts ended, `method.truss` the method and what a part is told, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/division`, and `index.js`, which starts the agents |
 | `defaults/defintire/` | The defintire default: `defintire.bend` (what counts as a definition, how a reading becomes a score, when a score is verified, how ratings move, which attempt a climb keeps, and the method), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which runs the commands, asks the judge and starts the agents |
 | `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
 | `truss/` | What every part written in Truss shares: `wire/wire.truss` (the fields the host sends and the answer) and `wire/text.truss` (trimming, cutting by characters), `ask.mjs` (the host's side: `program`, `many`), `build.sh` (`npm run truss`) and `parts` (the folders it builds). `test/truss.mjs` is what each part's test calls |
@@ -180,7 +180,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-`defaults/when/` and `defaults/queue/` are done and are the pattern for the rest. Until a part is moved it stays Bend, and
+`defaults/when/`, `defaults/queue/` and `defaults/division/` are done and are the pattern for the rest. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/`, built to one program per target in
@@ -212,7 +212,10 @@ the rules above hold for it.
   parentheses); no `else if` (nest the `if`); no `result == (a and b)` (say it as an `if`). A
   law about two defs together is stated on a def that calls both (`runs_on`), since a clause
   sees a callee only through the callee's own `ensures`: give those the whole answer.
-- **What bit:** `from` and `to` are keywords; a def that answers nothing is declared `-> ()`;
+- **More that bit in a proof clause:** an enum is not compared (`result == V.A` is refused):
+  say it with `match result { A => true, B => false }`.
+- **What bit:** a def takes at most eight parameters (put the rest in a record);
+  `from` and `to` are keywords; a def that answers nothing is declared `-> ()`;
   `read_byte` does not build for Linux x86-64, so input is read with `Files.read_input`; an
   owner (`Storage`) must be released on every path, early returns included; `truss lock
   --offline --target <t>` once per target before the first build.
@@ -243,16 +246,23 @@ and in `$WIZARDRY_HOME/plugins/` if it is for this machine. Never into `src/`.
 ### The division default
 
 `defaults/division/` cuts a task into parts and runs each as its own headless wizardry, in the
-same directory, at the same time. Unlike memory it is built here: edit `division.bend`, run
-`npm run core`, commit `core.mjs` with it. Its proofs import wizardry's own (`../../PROOF.bend`),
-so a lemma renamed there is renamed here too.
+same directory, at the same time. Unlike memory it is built here, in Truss (see "Truss"): edit
+`truss/*.truss`, run `npm run truss`, commit `bin/` with it.
 
 - **It is a loose framework, by the owner's word.** No number is a rule: not how many parts, not
   how large a part is, not whether it has laws or files. `judge` refuses only what would let
   agents undo each other (a shared file, a file outside the cutter's, a law or a name given
   twice) or never end (`depth`, a backstop in the config that the method does not preach).
-  `nothing_else_is_asked` is the law that keeps it so: do not add a refusal without removing that law,
-  and do not put thresholds in the method's text.
+  The `ensures` of `verdict` in `cut.truss` is the law that keeps it so (with none of the six
+  things wrong, a cut is made): do not add a refusal without changing that clause, and do not put
+  thresholds in the method's text.
+- Of the sixteen laws it had in Bend, eleven are in four clauses Truss proves (`verdict`,
+  `chosen`, `fits`, `stray`). Five are tests on generated cuts (`no_trample`, `stays_inside`,
+  `one_writer`, and the words of `/division` and `/default-agent`): the first three are about
+  every entry of lists read from the input, which Truss's clauses do not reach.
+- What it hands the agents is still about Bend: parts are told to say what crosses between them
+  as Bend laws, and `laws_in` reads `law name:` lines of `.bend` files. That is the method, not
+  the language division is written in.
 - A part learns its place from `WIZARDRY_DIVISION` (root, depth, name, owned files, laws, check).
   In a part, an `action/before` listener refuses `write` and `edit` outside the owned files. `bash`
   is not fenced: the ownership is a rule the agent is told and the write tools enforce, not a sandbox.

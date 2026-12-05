@@ -1,0 +1,218 @@
+// What is said of a cut: why it is not made, how each part ended, and whether the parts fit.
+
+function why(it: Verdict, depth: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    match it {
+        Divide => {},
+        TooDeep => {
+            say(&"this task has already been cut ")
+            put_number(depth)
+            say(&" times on the way here; do this part yourself")
+        },
+        NoParts => say(&"no part was given"),
+        SameName => say(&"two parts have the same name"),
+        SharedLaw => say(&"a law was given to two parts; every law has one prover"),
+        Outside => say(&"a part was given a file that is not yours to hand out"),
+        Trample => say(&"two parts were given a file in common, or one a folder that holds another's file"),
+    }
+}
+
+function reason(input: &Slice<UInt8>, name: Field) -> Verdict
+    effects { read(input) }
+{
+    if is(input, name, &"TooDeep") { return Verdict.TooDeep }
+    if is(input, name, &"NoParts") { return Verdict.NoParts }
+    if is(input, name, &"SameName") { return Verdict.SameName }
+    if is(input, name, &"SharedLaw") { return Verdict.SharedLaw }
+    if is(input, name, &"Outside") { return Verdict.Outside }
+    if is(input, name, &"Trample") { return Verdict.Trample }
+    Verdict.Divide
+}
+
+function refused(input: &Slice<UInt8>, why: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Not divided: ")
+    put(input, why.at, why.stop)
+    say(&". Nothing was started. Cut it differently, or do the task yourself.")
+}
+
+function laws_missing(input: &Slice<UInt8>, names: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"no .bend file here declares ")
+    let mutable cursor = names.at
+    let mutable i: UnsignedWord = 0
+    while i < names.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if i > 0 { say(&", ") }
+        say(&"`law ")
+        put(input, it.at, it.stop)
+        say(&"`")
+        cursor = it.stop
+        i = i + 1
+    }
+    say(&"; write the laws at the cut first")
+}
+
+// The fields of a list with ", " between them, or (none) when that says nothing.
+function listed(input: &Slice<UInt8>, list: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    if list.n == 0 or (list.n == 1 and list.stop <= list.at + 2) { say(&"(none)") } else { put_joined(input, list, &", ") }
+}
+
+// A text cut to `max` characters, saying how many were left out.
+function clip(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, max: UnsignedWord) -> ()
+    effects { read(bytes), write_stdout }
+{
+    let cut = take(bytes, lo, hi, max, false)
+    put(bytes, lo, cut)
+    if cut < hi {
+        say(&"\n... (")
+        put_number(chars(bytes, cut, hi))
+        say(&" more characters)")
+    }
+}
+
+// Milliseconds as minutes, to a tenth.
+function minutes(ms: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    let tenths = (ms + 3000) / 6000
+    put_number(tenths / 10)
+    write_byte('.')
+    put_number(tenths modulo 10)
+    say(&" min")
+}
+
+// A part's state, in a word or two, while the others are still working: stopped early (and
+// why), or with the status it left.
+function state(input: &Slice<UInt8>, code: UnsignedWord, stopped: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if stopped.stop > stopped.at { put(input, stopped.at, stopped.stop) } else if code == 0 { say(&"done") } else {
+        say(&"ended with status ")
+        put_number(code)
+    }
+}
+
+function how(input: &Slice<UInt8>, code: UnsignedWord, stopped: Field, ms: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    if stopped.stop > stopped.at {
+        put(input, stopped.at, stopped.stop)
+        say(&" after ")
+    } else if code == 0 { say(&"done in ") } else {
+        say(&"ended with status ")
+        put_number(code)
+        say(&" after ")
+    }
+    minutes(ms)
+}
+
+// How an agent ended: the status it left, why it was stopped early if it was, and how long it took.
+record Ended {
+    code: UnsignedWord,
+    stopped: Field,
+    ms: UnsignedWord,
+}
+
+// The check: what it is, whether the parts fit by it, why it was stopped if it was, what it printed.
+record Check {
+    check: Field,
+    fit: Bool,
+    stopped: Field,
+    said: Field,
+}
+
+// What the agent that cut is told of one part.
+function half_report(input: &Slice<UInt8>, name: Field, owns: Fields, laws: Fields, ended: Ended, printed: Field, errors: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"## ")
+    put(input, name.at, name.stop)
+    say(&": ")
+    how(input, ended.code, ended.stopped, ended.ms)
+    say(&"\nOwned: ")
+    listed(input, owns)
+    say(&"\nLaws: ")
+    listed(input, laws)
+    say(&"\n\n")
+    if printed.stop > printed.at { clip(input, printed.at, printed.stop, 6000) } else if errors.stop > errors.at { clip(input, errors.at, errors.stop, 6000) } else {
+        say(&"(it said nothing)")
+    }
+}
+
+// Whether the parts fit: the check ended well, was not stopped, and no proof failed.
+//
+// Law: the parts are never said to fit when the check ended badly or was stopped, whatever it
+// printed.
+function fits(code: UnsignedWord, stopped: Bool, proof_failed: Bool) -> Bool
+    ensures (if code != 0 or stopped { result == false } else { true })
+    terminates
+{
+    code == 0 and stopped == false and proof_failed == false
+}
+
+// What the agent that cut is told when every part is back. After the reports: whether the
+// folder was looked through, the strays, the check, whether it fits, why it stopped, what it said.
+function joined(input: &Slice<UInt8>, ms: UnsignedWord, reports: Fields, looked: Bool, strayed: Fields, checked: Check) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Every part is back after ")
+    minutes(ms)
+    say(&". Every file is yours again.\n")
+    let mutable cursor = reports.at
+    let mutable i: UnsignedWord = 0
+    while i < reports.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        write_byte('\n')
+        put(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+    write_byte('\n')
+    // `looked` is false when the folder was too large to look through: that is said, not passed over.
+    if looked == false {
+        say(&"\nNot looked at: whether a part changed a file outside its own (the folder is too large to look through).\n")
+    } else if strayed.n > 0 {
+        say(&"\nCHANGED OUTSIDE EVERY PART'S FILES (by a command, not the write tools): ")
+        put_joined(input, strayed, &", ")
+        say(&". No part owned these: look at each before you count on it.\n")
+    }
+    let check = checked.check
+    let stopped = checked.stopped
+    let said = checked.said
+    if check.stop <= check.at {
+        say(&"\n## No check was given\nWhether the parts fit is yours to see: read what each said, and what is in the files.")
+        return
+    }
+    say(&"\n## The check: ")
+    put(input, check.at, check.stop)
+    if checked.fit { say(&"\nIt passes: the parts fit.\n") } else {
+        say(&"\nIt FAILS")
+        if stopped.stop > stopped.at {
+            say(&" (")
+            put(input, stopped.at, stopped.stop)
+            say(&")")
+        }
+        say(&": the parts do not fit yet. Repair it yourself if it is small; if a law was wrong, change it and cut again.\n")
+    }
+    if said.stop > said.at { clip(input, said.at, said.stop, 4000) } else { say(&"(no output)") }
+}
+
+function not_yours(input: &Slice<UInt8>, path: Field, name: Field, owns: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"\"")
+    put(input, path.at, path.stop)
+    say(&"\" is not yours to write: your part (\"")
+    put(input, name.at, name.stop)
+    say(&"\") owns ")
+    listed(input, owns)
+    say(&". If the task cannot be done without it, stop and say so in your reply.")
+}

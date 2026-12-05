@@ -1,0 +1,76 @@
+// Reading the codebase: the laws a Bend file declares, and a path as the cut takes it.
+
+function is_name_start(byte: UInt8) -> Bool
+    terminates
+{
+    (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or byte == '_'
+}
+
+function is_name_char(byte: UInt8) -> Bool
+    terminates
+{
+    is_name_start(byte) or (byte >= '0' and byte <= '9') or byte == '.'
+}
+
+// The law the line `input[lo..hi]` declares, if it declares one: `law name:` at its start.
+function law_on(input: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    if begins(input, lo, hi, &"law") == false { return }
+    let after = lo + 3
+    if after >= hi or after >= input.len or is_space(input[after]) == false { return }
+    let name = trim_start(input, after, hi)
+    if name >= hi or name >= input.len or is_name_start(input[name]) == false { return }
+    let mutable stop = name
+    while stop < hi and stop < input.len and is_name_char(input[stop]) { stop = stop + 1 }
+    let colon = trim_start(input, stop, hi)
+    if colon < hi and colon < input.len and input[colon] == ':' { put_field(input, name, stop) }
+}
+
+// The names of the laws a Bend file declares, in order.
+function laws_in(input: &Slice<UInt8>, text: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable line = text.at
+    let mutable at = text.at
+    while at < text.stop and at < input.len {
+        if input[at] == '\n' {
+            law_on(input, line, at)
+            line = at + 1
+        }
+        at = at + 1
+    }
+    law_on(input, line, text.stop)
+}
+
+// The laws named that no file declares.
+function missing(input: &Slice<UInt8>, named: Fields, declared: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = named.at
+    let mutable i: UnsignedWord = 0
+    while i < named.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if among(input, declared, it) == false { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// A path as the cut takes it, from where it is relative to the task: none when that is the
+// task's own folder or outside it; "/" between its names, whatever the system puts there; a
+// folder ends in "/". Answered as a list of one, or of none.
+function entry_of(input: &Slice<UInt8>, rel: Field, absolute: Bool, folder: Bool) -> ()
+    effects { read(input), write_stdout }
+{
+    if rel.stop <= rel.at or absolute or begins(input, rel.at, rel.stop, &"..") { return }
+    put_number(rel.stop - rel.at + (if folder { 1 } else { 0 }))
+    write_byte('\n')
+    let mutable at = rel.at
+    while at < rel.stop and at < input.len {
+        write_byte(if input[at] == '\\' { '/' } else { input[at] })
+        at = at + 1
+    }
+    if folder { write_byte('/') }
+}
