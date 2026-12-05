@@ -1,0 +1,65 @@
+// The command line: how it splits between wizardry and Pi, and what is said of it. Part of
+// wizardry's core.
+//
+// The host (src/core.ts) asks one thing per run; wire/wire.truss says how.
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"args"); return 0 }
+    if is(input, op, &"help") { help(); return 0 }
+    if is(input, op, &"command_of") or is(input, op, &"switch_said") or is(input, op, &"pi_only_text") or is(input, op, &"listing") {
+        let a = field(input, op.stop)
+        if a.ok == false { return 64 }
+        if is(input, op, &"command_of") { command_of(input, a); return 0 }
+        if is(input, op, &"switch_said") { switch_said(yes(input, a)); return 0 }
+        if is(input, op, &"pi_only_text") {
+            let argv = fields(input, a.stop)
+            if argv.ok == false { return 64 }
+            pi_only_text(input, a, argv)
+            return 0
+        }
+        let state = field(input, a.stop)
+        let source = field(input, state.stop)
+        let actions = fields(input, source.stop)
+        if state.ok == false or source.ok == false or actions.ok == false { return 64 }
+        listing(input, a, state, source, actions)
+        return 0
+    }
+    // The rest begin with a list of arguments.
+    let first = fields(input, op.stop)
+    if first.ok == false { return 64 }
+    if is(input, op, &"split_args") { split_args(input, first); return 0 }
+    if is(input, op, &"lists_plugins") {
+        let head = field(input, first.at)
+        put_bool(first.n > 0 and head.ok and is(input, head, &"plugins"))
+        return 0
+    }
+    if is(input, op, &"said_of") {
+        let files = fields(input, first.stop)
+        if files.ok == false { return 64 }
+        said_of(input, first, files)
+        return 0
+    }
+    let a = field(input, first.stop)
+    let b = field(input, a.stop)
+    if a.ok == false or b.ok == false { return 64 }
+    if is(input, op, &"theme_args") { theme_args(input, first, a, b); return 0 }
+    if is(input, op, &"pi_args") {
+        let pair = field(input, b.stop)
+        if pair.ok == false { return 64 }
+        pi_args(input, first, a, b, pair)
+        return 0
+    }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}

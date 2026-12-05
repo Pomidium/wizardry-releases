@@ -1,10 +1,15 @@
 import bend from '../core/core.mjs'
-import args from '../core/args.mjs'
+import { many, program } from '../truss/ask.mjs'
 import keep from '../core/keep.mjs'
 import look from '../core/look.mjs'
 
+/** The part of the core that is written in Truss: the command line (core/args/). */
+const args = program(new URL('../core/args/', import.meta.url), 'args', { kept: true })
+const bit = (value: boolean) => (value ? 1 : 0)
+
 /**
- * wizardry's decisions, which are written in Bend (bend/core.bend) and proven against LAWS.bend.
+ * wizardry's decisions, which are written in Bend (bend/core.bend) and proven against LAWS.bend,
+ * and, part by part, in Truss (core/<part>/truss), which checks what must hold as it builds.
  *
  * This file is only the crossing: it turns arrays and optional values into the lists and
  * constructors Bend takes, calls the def, and turns the answer back. No decision is made here.
@@ -149,17 +154,17 @@ export const core = {
   },
 
   /** The usage text. */
-  help: (): string => args.help(),
+  help: (): string => args.said('help'),
   /** What is said of a Pi command wizardry does not take. */
-  piOnlyText: (first: string, argv: readonly string[]): string => args.pi_only_text(first, list(argv)),
+  piOnlyText: (first: string, argv: readonly string[]): string => args.said('pi_only_text', first, many(argv)),
   /** Whether the arguments ask for the list of plugins. */
-  listsPlugins: (rest: readonly string[]): boolean => args.lists_plugins(list(rest)),
+  listsPlugins: (rest: readonly string[]): boolean => args.said('lists_plugins', many(rest)) === '1',
   /** A plugin as `wizardry plugins` lists it. */
-  listing: (name: string, state: string, source: string, actions: readonly string[]): string => args.listing(name, state, source, list(actions)),
+  listing: (name: string, state: string, source: string, actions: readonly string[]): string => args.said('listing', name, state, source, many(actions)),
   /** What the switch for automatic updates says it is now. */
-  switchSaid: (on: boolean): string => args.switch_said(on),
+  switchSaid: (on: boolean): string => args.said('switch_said', bit(on)),
   /** What was already said to a session that restarts: its messages, and its files as `@file`. */
-  saidOf: (messages: readonly string[], files: readonly string[]): string[] => array(args.said_of(list(messages), list(files))),
+  saidOf: (messages: readonly string[], files: readonly string[]): string[] => args.listed('said_of', many(messages), many(files)),
 
   /** Whether a session starts again on new code now. */
   restartsNow: (wanted: boolean, attached: boolean, tui: boolean, idle: boolean): boolean => bend.restarts_now(wanted, attached, tui, idle),
@@ -258,17 +263,17 @@ export const core = {
   pickName: (candidates: readonly unknown[]): string => bend.pick_name(list(candidates.map((value) => (typeof value === 'string' ? value : '')))),
 
   /** What the first command-line argument asks for. */
-  commandOf: (first: string | undefined): Command => args.command_of(first ?? '').$,
+  commandOf: (first: string | undefined): Command => args.said('command_of', first ?? '') as Command,
   /** wizardry's own options apart from Pi's; undefined when a --plugin has no value. */
   splitArgs(argv: readonly string[]): { extra: string[]; rest: string[] } | undefined {
-    const split: Maybe<{ extra: List<string>; rest: List<string> }> = args.split_args(list(argv))
-    return split.$ === 'Some' ? { extra: array(split.value.extra), rest: array(split.value.rest) } : undefined
+    const [complete, extras, ...items] = args.listed('split_args', many(argv))
+    return complete === '1' ? { extra: items.slice(0, Number(extras)), rest: items.slice(Number(extras)) } : undefined
   },
   /** Pi arguments that put wizardry's colors on, unless the user asked for a theme of their own. */
-  themeArgs: (rest: readonly string[], themes: string, pair: string): string[] => array(args.theme_args(list(rest), themes, pair)),
+  themeArgs: (rest: readonly string[], themes: string, pair: string): string[] => args.listed('theme_args', many(rest), themes, pair),
   /** The arguments Pi starts with. */
   piArgs: (rest: readonly string[], sessions: string, themes: string, pair: string): string[] =>
-    array(args.pi_args(list(rest), sessions, themes, pair)),
+    args.listed('pi_args', many(rest), sessions, themes, pair),
   /** The Pi arguments for a process taking over from this one. `said` are the messages already sent. */
   restartArgs: (rest: readonly string[], said: readonly string[], session?: string): string[] =>
     array(bend.restart_args(list(rest), list(said), maybe(session))),

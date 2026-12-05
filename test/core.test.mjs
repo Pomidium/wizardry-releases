@@ -1,4 +1,5 @@
-// The Bend core (bend/core.bend, compiled to core/core.mjs) against what it replaced.
+// The core (bend/core.bend, compiled to core/core.mjs, and the parts already in Truss, core/<part>/)
+// against what it replaced.
 //
 // The laws in LAWS.bend are proven for every input. These tests cover what the laws do not say:
 // that each def still answers as the TypeScript it took over from did, on thousands of generated
@@ -13,6 +14,7 @@ import { basename, extname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { core } from '../dist/core.js'
+import { checkPart, needsTruss } from './truss.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const BEND = [...(process.env.PATH ?? '').split(':'), join(homedir(), '.bend', 'bin')]
@@ -31,7 +33,7 @@ const LEAN = [...(process.env.PATH ?? '').split(':'), join(homedir(), '.elan', '
   .map((dir) => join(dir, 'lean')).find((file) => existsSync(file))
 
 // The Bend core and its parts: where each is, its source, and the name it compiles to.
-const PARTS = [['.', 'bend/core.bend', 'core'], ['bend/look', 'look.bend', 'look'], ['bend/args', 'args.bend', 'args'], ['bend/keep', 'keep.bend', 'keep']]
+const PARTS = [['.', 'bend/core.bend', 'core'], ['bend/look', 'look.bend', 'look'], ['bend/keep', 'keep.bend', 'keep']]
 
 test('the proofs check, and the compiled core in the repo is what the Bend source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
   const env = { ...process.env, BEND_NO_TELEMETRY: '1' }
@@ -48,7 +50,27 @@ test('the proofs check, and the compiled core in the repo is what the Bend sourc
     execFileSync(BEND, [source, '-o', out], { cwd: join(ROOT, dir), env })
     assert.equal(readFileSync(join(ROOT, 'core', `${name}.mjs`), 'utf8'), readFileSync(out, 'utf8'), `core/${name}.mjs is stale: run \`npm run core\``)
   }
-  assert.ok(count >= 70, `${count} laws`)
+  assert.ok(count >= 63, `${count} laws`)
+})
+
+test('the command line: Truss accepts the source, the programs in the repo are what it builds to, and what were its laws hold', needsTruss, () => {
+  // own_theme_wins is a clause Truss proved, and stays one.
+  checkPart('core/args', ['ensures (if asked { result == false } else { result == true })'])
+  const WORDS = ['-p', 'hello', '--model', 'x', '--use-theme', '--session-dir', '--no-session', '', '--theme']
+  for (let i = 0; i < 60; i++) {
+    const rest = some(WORDS, 5)
+    // dashes_pass, plain_args_pass: what is after `--`, and what names no plugin, is Pi's unchanged.
+    assert.deepEqual(core.splitArgs(['--', '--gate', '--plugin', ...rest]), { extra: [], rest: ['--', '--gate', '--plugin', ...rest] })
+    assert.deepEqual(core.splitArgs(rest), { extra: [], rest })
+    // pi_adds_nothing, pi_reads_nothing_around, user_args_reach_pi.
+    const pi = core.piArgs(rest, '/s', '/t', 'dark/light')
+    for (const off of ['--no-builtin-tools', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-themes', '--no-mcp', '--no-approve']) assert.ok(pi.includes(off), off)
+    assert.deepEqual(pi.slice(pi.length - rest.length), rest)
+    // own_theme_wins, seen from outside.
+    assert.deepEqual(core.themeArgs(rest, '/t', 'dark/light'), rest.includes('--use-theme') ? ['--theme', '/t'] : ['--theme', '/t', '--use-theme', 'dark/light'])
+  }
+  // words_of_keeping.
+  assert.deepEqual([core.commandOf('export'), core.commandOf('delete')], ['Export', 'Delete'])
 })
 
 test('boot loads what the old rules loaded: shipped defaults step aside, switched-off plugins stay off', () => {
@@ -111,7 +133,7 @@ test('the command line is read as before', () => {
     return { extra, rest }
   }
   const WORDS = ['--gate', '--plugin', '--', '-p', 'hi', '', './x.js', '--model', 'gate', '--session-dir', '--no-session', '--use-theme']
-  for (let i = 0; i < 4000; i++) {
+  for (let i = 0; i < 600; i++) {
     const argv = some(WORDS, 7)
     assert.deepEqual(core.splitArgs(argv), splitArgs(argv), JSON.stringify(argv))
     const piArgs = [

@@ -1,0 +1,191 @@
+// The command line: how it splits between wizardry and Pi.
+
+// What the first argument asks for.
+function command_of(input: &Slice<UInt8>, first: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if is(input, first, &"--help") or is(input, first, &"-h") { say(&"Help"); return }
+    if is(input, first, &"--version") or is(input, first, &"-v") { say(&"Version"); return }
+    if is(input, first, &"install") or is(input, first, &"remove") or is(input, first, &"uninstall") { say(&"PiOnly"); return }
+    if is(input, first, &"list") or is(input, first, &"config") or is(input, first, &"mcp") { say(&"PiOnly"); return }
+    if is(input, first, &"auth") { say(&"Auth"); return }
+    if is(input, first, &"update") { say(&"Update"); return }
+    if is(input, first, &"export") { say(&"Export"); return }
+    if is(input, first, &"delete") { say(&"Delete"); return }
+    say(&"Run")
+}
+
+// Whether a list holds exactly `word`.
+function has(input: &Slice<UInt8>, list: Fields, word: &Slice<UInt8>) -> Bool
+    effects { read(input), read(word) }
+{
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return false }
+        if is(input, it, word) { return true }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// What one argument is to wizardry, given whether it is read as --plugin's value.
+const VALUE: UInt8 = 0     // the name or path after --plugin
+const DASHES: UInt8 = 1    // `--`: everything from here on is Pi's, unread
+const GATE: UInt8 = 2      // --gate
+const PLUGIN: UInt8 = 3    // --plugin: the next one is its value
+const PIS: UInt8 = 4       // anything else: Pi's
+
+function reads(input: &Slice<UInt8>, it: Field, value: Bool) -> UInt8
+    effects { read(input) }
+{
+    if value { return VALUE }
+    if is(input, it, &"--") { return DASHES }
+    if is(input, it, &"--gate") { return GATE }
+    if is(input, it, &"--plugin") { return PLUGIN }
+    PIS
+}
+
+// wizardry's own options apart from Pi's. Answered as a list: 1 when every --plugin has a
+// value and 0 when one has none; how many plugins were asked for with --gate and --plugin, and
+// they; then the arguments left for Pi. Everything from `--` on passes unchanged.
+function split_args(input: &Slice<UInt8>, argv: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    // Whether every --plugin has a value, and how many plugins are asked for.
+    let mutable complete = true
+    let mutable extras: UnsignedWord = 0
+    let mutable value = false
+    let mutable cursor = argv.at
+    let mutable i: UnsignedWord = 0
+    let mutable open = true
+    while i < argv.n and open {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        let what = reads(input, it, value)
+        if what == VALUE {
+            if it.stop <= it.at { complete = false }
+            extras = extras + 1
+        }
+        if what == GATE { extras = extras + 1 }
+        if what == DASHES { open = false }
+        value = what == PLUGIN
+        cursor = it.stop
+        i = i + 1
+    }
+    if open and value { complete = false }
+    put_bool_field(complete)
+    put_count(extras)
+    // The plugins, then what is Pi's.
+    let mutable pass: UInt8 = 0
+    while pass < 2 {
+        value = false
+        cursor = argv.at
+        i = 0
+        open = true
+        while i < argv.n {
+            let it = field(input, cursor)
+            if it.ok == false { return }
+            let what = if open { reads(input, it, value) } else { PIS }
+            if pass == 0 and open {
+                if what == VALUE { put_field(input, it.at, it.stop) }
+                if what == GATE { put_word(&"gate") }
+            }
+            if pass == 1 and (what == PIS or what == DASHES) { put_field(input, it.at, it.stop) }
+            if what == DASHES { open = false }
+            value = what == PLUGIN
+            cursor = it.stop
+            i = i + 1
+        }
+        pass = pass + 1
+    }
+}
+
+function put_bool_field(value: Bool) -> ()
+    effects { write_stdout }
+{
+    if value { put_word(&"1") } else { put_word(&"0") }
+}
+
+// Whether wizardry's theme is put on. Law: a theme the user asked for is not overridden.
+function own_theme(asked: Bool) -> Bool
+    ensures (if asked { result == false } else { result == true })
+    terminates
+{
+    asked == false
+}
+
+// The arguments that put wizardry's colors on, unless the user asked for a theme of their own.
+function theme_args(input: &Slice<UInt8>, rest: Fields, themes: Field, pair: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put_word(&"--theme")
+    put_field(input, themes.at, themes.stop)
+    if own_theme(has(input, rest, &"--use-theme")) {
+        put_word(&"--use-theme")
+        put_field(input, pair.at, pair.stop)
+    }
+}
+
+// The arguments Pi starts with. Pi contributes the loop, the models and the terminal; everything
+// it would add to the agent by itself stays out, and so does whatever a project or another setup
+// holds for it. A session directory and a theme the user chose win.
+function pi_args(input: &Slice<UInt8>, rest: Fields, sessions: Field, themes: Field, pair: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    // What switches off everything Pi would add to the agent by itself.
+    put_word(&"--no-builtin-tools")
+    put_word(&"--no-extensions")
+    put_word(&"--no-skills")
+    put_word(&"--no-prompt-templates")
+    put_word(&"--no-context-files")
+    // What keeps Pi from reading what lies around it: themes it would discover, MCP servers, and
+    // the settings and add-ons of whatever project it is started in.
+    put_word(&"--no-themes")
+    put_word(&"--no-mcp")
+    put_word(&"--no-approve")
+    if has(input, rest, &"--session-dir") == false and has(input, rest, &"--no-session") == false {
+        put_word(&"--session-dir")
+        put_field(input, sessions.at, sessions.stop)
+    }
+    theme_args(input, rest, themes, pair)
+    // Everything the user passed for Pi reaches it, in order, after what wizardry puts in front.
+    let mutable cursor = rest.at
+    let mutable i: UnsignedWord = 0
+    while i < rest.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put_field(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// What was already said to a session that restarts: its messages, and its files as `@file`.
+function said_of(input: &Slice<UInt8>, messages: Fields, files: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = messages.at
+    let mutable i: UnsignedWord = 0
+    while i < messages.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put_field(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+    cursor = files.at
+    i = 0
+    while i < files.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put_number(it.stop - it.at + 1)
+        write_byte('\n')
+        write_byte('@')
+        put(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}

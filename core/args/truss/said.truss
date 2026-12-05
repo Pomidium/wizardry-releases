@@ -1,0 +1,76 @@
+// The command line, said.
+
+// A line, and the end of it.
+function line(text: &Slice<UInt8>) -> ()
+    effects { read(text), write_stdout }
+{
+    say(text)
+    write_byte('\n')
+}
+
+function help() -> ()
+    effects { write_stdout }
+{
+    line(&"wizardry - Pi on Cordis. Every plugin is a tool call; the agent chooses which to make.")
+    line(&"")
+    line(&"Usage:")
+    line(&"  wizardry [options] [messages...]     Start a session (interactive unless -p)")
+    line(&"  wizardry plugins                     List loaded plugins and the actions they provide")
+    line(&"  wizardry update [on|off]             Update now, or turn automatic updates on or off")
+    line(&"  wizardry auth <command>              Log in or out (wizardry keeps its own logins, apart from Pi's)")
+    line(&"  wizardry export [folder]             Copy every conversation and memory to a folder you keep")
+    line(&"  wizardry delete <what> [--yes]       Delete conversations, memories, old (Pi's own setup) or all")
+    line(&"")
+    line(&"Options:")
+    line(&"  --plugin <name|path>   Load a plugin for this run (repeatable)")
+    line(&"  --gate                 Load the \"gate\" plugin: ask before bash, write, edit and plugin changes")
+    line(&"  --version, -v          Show the version")
+    line(&"  --help, -h             Show this help")
+    line(&"")
+    line(&"Every other option goes to Pi unchanged: --model, --thinking, -p/--print, -c/--continue,")
+    line(&"-r/--resume, --mode json|rpc, --no-session, and so on (see `pi --help`).")
+    line(&"")
+    line(&"Plugins load from ~/.wizardry/plugins/, ./.wizardry/plugins/, and ~/.wizardry/plugins.json.")
+    line(&"wizardry updates itself in the background whenever it can; /update off in a session stops that.")
+    line(&"Nothing asks for approval unless you pass --gate.")
+    line(&"")
+    line(&"wizardry is kept apart: its logins, settings, conversations and memories are all in ~/.wizardry,")
+    line(&"and nothing of Pi's own setup (~/.pi) or of a project's .pi folder is read. `wizardry delete`")
+    line(&"says what it would remove and removes nothing until you add --yes; it exports first.")
+}
+
+// What is said of a Pi command wizardry does not take.
+function pi_only_text(input: &Slice<UInt8>, first: Field, argv: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"\"")
+    put(input, first.at, first.stop)
+    say(&"\" is a Pi command and wizardry does not use Pi's extensions or packages. Run `pi ")
+    put_joined(input, argv, &" ")
+    say(&"` instead.\n")
+}
+
+// A plugin as `wizardry plugins` lists it.
+function listing(input: &Slice<UInt8>, name: Field, state: Field, source: Field, actions: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, name.at, name.stop)
+    say(&" [")
+    put(input, state.at, state.stop)
+    say(&"] ")
+    put(input, source.at, source.stop)
+    write_byte('\n')
+    if actions.n > 0 {
+        say(&"  ")
+        put_joined(input, actions, &", ")
+        write_byte('\n')
+    }
+}
+
+function switch_said(on: Bool) -> ()
+    effects { write_stdout }
+{
+    say(&"Automatic updates are ")
+    if on { say(&"on") } else { say(&"off") }
+    say(&".")
+}

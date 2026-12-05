@@ -97,10 +97,10 @@ Read in this order:
 | `bend/core.bend` | What wizardry decides, computes or says, in Bend: which plugins load and what switching one off or on writes down, what a restart carries over and when it happens, text helpers (`clip`, `squash`, `lines`), what `focus` leaves active, which actions wait and what a repeated failure says, what `update` and rtk lead to, the standing prompt, where wizardry's directory is, where Pi is pointed and what comes over from its own setup, and the messages |
 | `LAWS.bend`, `PROOF.bend` | What must hold of those decisions for every input, and the proofs. The lemmas every proof leans on (`same`, `alike`, `add_zero`) are here |
 | `bend/look/` | `look.bend`: how calls and results read, the header's layout and the cap's frames and colors. With its `LAWS.bend` and `PROOF.bend` |
-| `bend/args/` | `args.bend`: how the command line splits between wizardry and Pi, and what is said of it. With its `LAWS.bend` and `PROOF.bend` |
+| `core/args/` | The command line, in Truss: `truss/` (`args.truss` how it splits between wizardry and Pi, `said.truss` what is said of it, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/args` |
 | `bend/keep/` | `keep.bend`: what an export holds and how a conversation reads in it, what `delete` may remove and when. With its `LAWS.bend` and `PROOF.bend` |
-| `core/*.mjs` | The compiled Bend, committed: `core.mjs`, `look.mjs`, `args.mjs`, `keep.mjs`. Never edit them; `npm run core` writes them |
-| `src/core.ts` | The only importer of the compiled Bend: arrays in, arrays out, no decisions |
+| `core/*.mjs` | The compiled Bend, committed: `core.mjs`, `look.mjs`, `keep.mjs`. Never edit them; `npm run core` writes them |
+| `src/core.ts` | The only importer of the compiled Bend and of the core's Truss programs: arrays in, arrays out, no decisions |
 | `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Bend answered. Nothing here decides or computes |
 | `src/boot.ts` | Building the Cordis root: `Actions`, `Plugins`, the builtin set, plugin directories |
 | `src/actions.ts` | The `Action` type, `ActionEnv` (`{ cwd, signal, update, pi }`), the registry, action wraps, and the `action/*` events |
@@ -183,7 +183,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-The four defaults built here (`when`, `queue`, `division`, `defintire`) are done and are the pattern for the rest. `bend/` (the core, look, args, keep) is still Bend: moving it would end wizardry on every machine Truss does not build for, which is the owner's to decide. Until a part is moved it stays Bend, and
+The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line) is done; look, keep and `bend/core.bend` follow, each to `core/<part>/`. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/` (its `package.truss` names it and the one
@@ -200,6 +200,13 @@ the rules above hold for it.
   bytes; the first names what is asked. A text is answered as it is, a list as fields. Every
   program answers `ready` with its name, which is how `runs` knows it works here. A run costs
   about 1.5 ms, so ask once per event, never per character or per frame.
+- **The core asks through `kept`.** `program(url, name, { kept: true })` in `src/core.ts`
+  remembers an answer for the fields it was given: the core is asked the same things over and
+  over while the screen is drawn, and a program answers the same question the same way. Never
+  use it for a part whose answer depends on anything but what it is sent.
+- **Of the command line's seven laws** one is a clause Truss proves (`own_theme` in
+  `args.truss`); six are tests on generated arguments: they say which arguments come out, in
+  which order, and Truss cannot state what a def writes.
 - **The shared helpers are copied, by the build.** `truss/wire/` is the one place they are
   written; `truss/build.sh` copies it into each part as `truss/wire/`, and the test fails when a
   copy differs. Never edit a copy. Truss's own way to share code, a contract with a provider
