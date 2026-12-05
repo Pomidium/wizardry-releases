@@ -113,7 +113,8 @@ Read in this order:
 | `defaults/*.js` | The shipped default plugins; `bend.js` is the example of a skill as an action |
 | `defaults/division/` | The division default: `division.bend` (who may write what, whether a cut is made, what each agent is told, whether the parts fit), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which starts the agents |
 | `defaults/defintire/` | The defintire default: `defintire.bend` (what counts as a definition, how a reading becomes a score, when a score is verified, how ratings move, which attempt a climb keeps, and the method), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which runs the commands, asks the judge and starts the agents |
-| `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `text.truss` trimming and cutting, `wire.truss` and `main.truss` the crossing from the host), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
+| `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
+| `truss/` | What every part written in Truss shares: `wire/wire.truss` (the fields the host sends and the answer) and `wire/text.truss` (trimming, cutting by characters), `ask.mjs` (the host's side: `program`, `many`), `build.sh` (`npm run truss`) and `parts` (the folders it builds). `test/truss.mjs` is what each part's test calls |
 | `defaults/queue/` | The queue default: `queue.bend` (what a task is, their order, whether the next starts now, when the queue is held, how `/queue` reads and what is said), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which listens to Pi, keeps the list in the session and hands the next task over |
 | `defaults/memory/` | The memory plugin, copied in whole from its own repository (see below). Never edit it here |
 | `src/plugins/*.ts` | The builtins; `rtk.ts` is the example of wrapping another plugin's action, `update.ts` of `task/end` and slash commands |
@@ -183,15 +184,23 @@ The owner's decision of December 2026: what is written in Bend moves to Truss
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/`, built to one program per target in
-  `<part>/bin/<target>/<part>`, committed like `core.mjs` was: an install has no Truss. `npm run
-  truss` checks and builds every part for the three targets Truss has (`aarch64-apple-darwin`,
-  `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`); builds are reproducible, and `npm
-  test` fails when a committed program is stale. On any other machine there is no program: a
-  default stays out of the way (`runs` in its `index.js`).
-- **The host asks the program one thing per run** (`ask` in `defaults/when/index.js`,
-  `wire.truss`): fields on standard input, each its length in bytes, a newline, the bytes; the
-  first names what is asked. A text is answered as it is, a list as fields. A run costs about
-  1.5 ms, so ask once per event, never per character or per frame.
+  `<part>/bin/<target>/<name>`, committed like `core.mjs` was: an install has no Truss. `npm run
+  truss` (`truss/build.sh`) checks and builds every folder listed in `truss/parts` for the three
+  targets Truss has (`aarch64-apple-darwin`, `aarch64-unknown-linux-gnu`,
+  `x86_64-unknown-linux-gnu`); builds are reproducible, and `npm test` fails when a committed
+  program is stale (`checkPart` in `test/truss.mjs`). On any other machine there is no program:
+  a default stays out of the way (`runs`).
+- **The host asks the program one thing per run** (`program` in `truss/ask.mjs`,
+  `truss/wire/wire.truss`): fields on standard input, each its length in bytes, a newline, the
+  bytes; the first names what is asked. A text is answered as it is, a list as fields. Every
+  program answers `ready` with its name, which is how `runs` knows it works here. A run costs
+  about 1.5 ms, so ask once per event, never per character or per frame.
+- **The shared helpers are copied, by the build.** `truss/wire/` is the one place they are
+  written; `truss/build.sh` copies it into each part as `truss/wire/`, and the test fails when a
+  copy differs. Never edit a copy. Truss's own way to share code, a contract with a provider
+  and its `package.proof`, was tried and does not hold them yet: a provider is refused when it
+  writes to standard output or recurses, and no proof is found for one that fills a `Storage`
+  in a loop. A package follows no symbolic link either, but does read its own subfolders.
 - **A law is an `ensures` on the def it is about, and `terminates`** where a loop could run on.
   Truss proves them at every build; there is no separate proof file. What Truss cannot state
   (that nothing is written to standard output when nothing fired) is a test.

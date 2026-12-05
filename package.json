@@ -6,11 +6,11 @@
   "license": "MIT",
   "bin": { "wizardry": "dist/bin.js" },
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["dist", "core", "defaults", "themes", "README.md", "AGENTS.md"],
+  "files": ["dist", "core", "defaults", "truss", "themes", "README.md", "AGENTS.md"],
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "build": "tsc -p tsconfig.json && chmod +x dist/bin.js",
-    "truss": "for d in when; do (cd defaults/$d && truss check truss && for t in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do truss build truss --target $t --offline --locked -o bin/$t/$d || exit 1; done) || exit 1; done",
+    "truss": "sh truss/build.sh",
     "core": "bend PROOF.bend && bend bend/core.bend -o core/core.mjs && for m in look args keep; do (cd bend/$m && bend PROOF.bend && bend $m.bend -o ../../core/$m.mjs) || exit 1; done && cd defaults/division && bend PROOF.bend && bend division.bend -o core.mjs && cd ../defintire && bend PROOF.bend && bend defintire.bend -o core.mjs && cd ../queue && bend PROOF.bend && bend queue.bend -o core.mjs && cd ../.. && npm run truss",
     "test": "npm run build && node --test test/*.test.mjs"
   },

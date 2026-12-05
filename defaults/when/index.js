@@ -28,10 +28,10 @@
 // By the owner's decision this plugin reaches the agent other than through an action, as memory
 // does at compaction. It still adds nothing to the system prompt.
 
-import { execFile, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { many, program } from '../../truss/ask.mjs'
 
 export const name = 'when'
 export const inject = ['plugins']
@@ -42,38 +42,10 @@ const FIRED = 'when:fired'
 /** How much of a text is read for cues. */
 const READ = 50000
 
-// ---- the crossing to Truss: fields in, an answer out, no decisions ----------------------------
-//
-// The program is asked one thing per run. What is asked goes to its standard input as fields,
-// each its length in bytes, a newline, and the bytes; a text comes back as it is, a list as fields.
-
-const TARGETS = { 'darwin-arm64': 'aarch64-apple-darwin', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu' }
-const PROGRAM = fileURLToPath(new URL(`./bin/${TARGETS[`${process.platform}-${process.arch}`]}/when`, import.meta.url))
-
-const field = (value) => { const bytes = Buffer.from(String(value), 'utf8'); return [Buffer.from(`${bytes.length}\n`), bytes] }
-const ask = (...fields) => {
-  const ran = spawnSync(PROGRAM, [], { input: Buffer.concat(fields.flat(Infinity).flatMap(field)), maxBuffer: 1 << 24 })
-  if (ran.status !== 0) throw new Error(`when: ${fields[0]} was not answered (${ran.error?.message ?? `status ${ran.status}`})`)
-  return ran.stdout
-}
-const said = (...fields) => ask(...fields).toString('utf8')
-const listed = (...fields) => {
-  const bytes = ask(...fields)
-  const out = []
-  for (let at = 0; at < bytes.length;) {
-    const line = bytes.indexOf(10, at)
-    const stop = line + 1 + Number(bytes.subarray(at, line))
-    out.push(bytes.subarray(line + 1, stop).toString('utf8'))
-    at = stop
-  }
-  return out
-}
-/**
- * Whether the program is there and answers on this machine. Truss builds for three kinds of
- * machine; on another, or where the program cannot run, when stays out of the way.
- */
-export const runs = existsSync(PROGRAM) && spawnSync(PROGRAM, [], { input: Buffer.concat(field('teach_name')) }).stdout?.toString() === 'when'
-const many = (items) => [items.length, items]
+// The crossing to Truss: what is asked, as fields. No decisions.
+const { runs, said, listed } = program(import.meta.url, 'when')
+/** Whether the program answers on this machine. Where it does not, when stays out of the way. */
+export { runs }
 const strings = (value) => (Array.isArray(value) ? value : [value]).filter((item) => typeof item === 'string')
 
 export const core = {

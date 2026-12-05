@@ -1,7 +1,13 @@
-// The crossing from the host: what is asked comes on standard input as fields, each its length
-// in decimal, a newline, and that many bytes; the first field names what is asked. The answer
-// goes to standard output: a text as it is, a list as fields again.
+// Wire: how the host asks a part written in Truss.
+//
+// What is asked comes on standard input as fields, each its length in bytes in decimal, a newline,
+// and that many bytes; the first field names what is asked. The answer goes to standard output:
+// a text as it is, a list as fields again. The host's side is truss/ask.mjs.
+//
+// This file and text.truss are shared by every part: `npm run truss` copies truss/wire/ into each
+// part's package as `wire/`. Edit them here, never the copies.
 
+// A field of the input: `input[at..stop]`, the next one beginning at `stop`.
 record Field {
     ok: Bool,
     at: UnsignedWord,
@@ -107,3 +113,19 @@ function put_field(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> 
     write_byte('\n')
     put(bytes, lo, hi)
 }
+
+// Whether a field holds exactly `name`.
+function is(input: &Slice<UInt8>, it: Field, name: &Slice<UInt8>) -> Bool
+    effects { read(input), read(name) }
+{
+    if it.stop - it.at != name.len { return false }
+    let mutable i: UnsignedWord = 0
+    while i < name.len and it.at + i < input.len {
+        if input[it.at + i] != name[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+// The room for what is asked: more than any text the host sends.
+const ROOM: UnsignedWord = 4194304

@@ -4,21 +4,7 @@
 // agent was just asked, thought, is about to do or has just seen: no model is asked and nothing is
 // kept in the standing prompt. What fires is said once, in the conversation, where it is needed.
 //
-// The host (../index.js) asks one thing per run; wire.truss says how.
-
-const ROOM: UnsignedWord = 4194304
-
-function is(input: &Slice<UInt8>, it: Field, name: &Slice<UInt8>) -> Bool
-    effects { read(input), read(name) }
-{
-    if it.stop - it.at != name.len { return false }
-    let mutable i: UnsignedWord = 0
-    while i < name.len and it.at + i < input.len {
-        if input[it.at + i] != name[i] { return false }
-        i = i + 1
-    }
-    true
-}
+// The host (../index.js) asks one thing per run; wire/wire.truss says how.
 
 // Whether the cue hits the text.
 function hits(input: &Slice<UInt8>, cue: Field, text: Field) -> Bool
@@ -45,6 +31,7 @@ function answer(input: &Slice<UInt8>) -> UInt8
 {
     let op = field(input, 0)
     if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"when"); return 0 }
     if is(input, op, &"also_held") { also_held(); return 0 }
     if is(input, op, &"teach_name") { teach_name(); return 0 }
     if is(input, op, &"teach_cues") { teach_cues(); return 0 }

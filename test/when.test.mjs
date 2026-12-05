@@ -6,35 +6,21 @@
 // agent in the right place, once, and otherwise not at all.
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boot as bootWizardry } from '../dist/index.js'
 import { core, runs } from '../defaults/when/index.js'
+import { checkPart, needsTruss } from './truss.mjs'
 
 const WHEN = fileURLToPath(new URL('../defaults/when', import.meta.url))
-const find = (name, extra) => [...(process.env.PATH ?? '').split(':'), extra].map((dir) => join(dir, name)).find((file) => existsSync(file))
-const TRUSS = find('truss', join(homedir(), '.truss', 'bin'))
-const TARGETS = ['aarch64-apple-darwin', 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
 const here = !runs && 'Truss builds no program for this machine'
 
-test('when: Truss accepts the source, and the programs in the repo are what it builds to', { skip: !TRUSS && 'truss is not installed' }, () => {
-  const checked = spawnSync(TRUSS, ['check', 'truss', '--locked'], { cwd: WHEN, encoding: 'utf8' })
-  assert.equal(checked.status, 0, checked.stdout + checked.stderr)
-  const source = readdirSync(join(WHEN, 'truss')).filter((file) => file.endsWith('.truss')).map((file) => readFileSync(join(WHEN, 'truss', file), 'utf8')).join('\n')
+test('when: Truss accepts the source, and the programs in the repo are what it builds to', needsTruss, () => {
   // The laws: each is a clause Truss proved, and stays one.
-  for (const law of ['ensures if cue.len == 0 { result == false }', 'ensures if rule_n == 0 { result == 0 }', 'ensures if fired { result == false }', 'ensures if n == 0 { result == false }'])
-    assert.ok(source.includes(law), `the law "${law}" is gone`)
-  const dir = mkdtempSync(join(tmpdir(), 'wizardry-when-truss-'))
-  for (const target of TARGETS) {
-    const out = join(dir, target)
-    const built = spawnSync(TRUSS, ['build', 'truss', '--target', target, '--offline', '--locked', '-o', out], { cwd: WHEN, encoding: 'utf8' })
-    assert.equal(built.status, 0, built.stdout + built.stderr)
-    assert.ok(readFileSync(join(WHEN, 'bin', target, 'when')).equals(readFileSync(out)), `defaults/when/bin/${target}/when is stale: run \`npm run truss\``)
-  }
+  checkPart('defaults/when', ['ensures if cue.len == 0 { result == false }', 'ensures if rule_n == 0 { result == 0 }', 'ensures if fired { result == false }', 'ensures if n == 0 { result == false }'])
 })
 
 test('when: a cue is whole words, phrases joined by +, and a final * for any ending', { skip: here }, () => {
