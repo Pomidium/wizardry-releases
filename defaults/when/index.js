@@ -152,7 +152,9 @@ export function apply(ctx, config) {
     if (!next || (unhook && !replace)) return
     try { unhook?.() } catch {}
     api = next
-    const offs = Object.entries(handlers).map(([event, handler]) => next.on(event, handler))
+    // Every call the agent makes passes through these: one that cannot be answered says nothing, and never stops the call.
+    const quiet = (handler) => async (...args) => { try { return await handler(...args) } catch { return undefined } }
+    const offs = Object.entries(handlers).map(([event, handler]) => next.on(event, quiet(handler)))
     unhook = () => { for (const off of offs) if (typeof off === 'function') off() }
   }
   ctx.on('pi/ready', (next) => hook(next, true))

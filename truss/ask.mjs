@@ -17,13 +17,37 @@
 
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The machines Truss builds for. */
 export const TARGETS = { 'darwin-arm64': 'aarch64-apple-darwin', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'linux-x64': 'x86_64-unknown-linux-gnu' }
 
 const field = (value) => { const bytes = Buffer.from(String(value), 'utf8'); return [Buffer.from(`${bytes.length}\n`), bytes] }
+
+/**
+ * A copy of a program that is this process's own, made when the process starts.
+ *
+ * An update replaces the programs on disk while sessions are open. The code a session has loaded
+ * and the programs it asks must be of one version: a session that asked a newer program in an
+ * older way could not make a single tool call until it was started again (that happened). So a
+ * process asks only its own copies, and moves to the new ones when it restarts onto the new code.
+ */
+let own
+function held(file, name) {
+  try {
+    if (!own) {
+      own = mkdtempSync(join(tmpdir(), 'wizardry-truss-'))
+      process.on('exit', () => { try { rmSync(own, { recursive: true, force: true }) } catch {} })
+    }
+    const copy = join(own, `${name}-${Math.random().toString(36).slice(2)}`)
+    copyFileSync(file, copy)
+    chmodSync(copy, 0o755)
+    return copy
+  } catch { return file }
+}
 
 /** A list as it is sent: how many, then each. */
 export const many = (items) => [items.length, items]
@@ -36,7 +60,8 @@ export const many = (items) => [items.length, items]
  * so that their answers are there when each is asked.
  */
 export function program(url, name, { kept = false } = {}) {
-  const file = fileURLToPath(new URL(`./bin/${TARGETS[`${process.platform}-${process.arch}`]}/${name}`, url))
+  const shipped = fileURLToPath(new URL(`./bin/${TARGETS[`${process.platform}-${process.arch}`]}/${name}`, url))
+  const file = existsSync(shipped) ? held(shipped, name) : shipped
   const answers = new Map()
   /** What is asked, as it is sent, and the mark its answer ends with. */
   const framed = (fields) => {

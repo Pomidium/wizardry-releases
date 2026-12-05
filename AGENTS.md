@@ -205,6 +205,12 @@ the rules above hold for it.
   never ask per character or per frame, and where the host knows what it will ask next, ask it
   `ahead`: `program(...).ahead(questions)` puts them all in one run and keeps the answers
   (`briefAhead` in `src/look.ts` does it for the values of one call).
+- **A process asks its own copies of the programs** (`held` in `truss/ask.mjs`): each is copied
+  to a folder of the process's own when it starts, and gone when it ends. An update replaces
+  the programs in the checkout under open sessions, and a session whose loaded code asked a
+  newer program in an older way could not make one tool call until it was started again. That
+  happened when the way of asking changed. Besides, the hooks every call passes through
+  (`when`, `queue`) say nothing when their program cannot be asked, and never throw.
 - **A program cannot be kept running and answered from.** That was built and taken out again:
   Truss holds what `write_byte` wrote until the program exits, so no answer arrives while it
   waits for the next question (`Files.write_all_output` does write at once, but everything a

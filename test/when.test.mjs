@@ -6,7 +6,7 @@
 // agent in the right place, once, and otherwise not at all.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -138,4 +138,21 @@ test('when: a rule can run a command, is read again when the file changes, and h
   assert.deepEqual(plugins.list().find((plugin) => plugin.name === 'when').actions, [], 'it puts nothing in the tool list')
   await plugins.unload('when')
   assert.deepEqual(Object.keys(on), [])
+})
+
+test('when: a program replaced on disk under a running session is not the one it asks, and a rule that cannot be asked stops no call', { skip: here }, async () => {
+  // What an update does: the programs in the checkout are replaced while a session is open.
+  const { program } = await import('../truss/ask.mjs')
+  const dir = mkdtempSync(join(tmpdir(), 'wizardry-when-update-'))
+  cpSync(join(WHEN, 'bin'), join(dir, 'bin'), { recursive: true })
+  const mine = program(new URL(`file://${dir}/index.js`), 'when')
+  assert.equal(mine.runs, true)
+  const { TARGETS } = await import('../truss/ask.mjs')
+  writeFileSync(join(dir, 'bin', TARGETS[`${process.platform}-${process.arch}`], 'when'), '#!/bin/sh\nexit 65\n')
+  assert.equal(mine.said('teach_name'), 'when', 'it still asks the program it started with')
+  // And should asking fail all the same, the hooks every call passes through say nothing rather than throw.
+  const { on, piCtx } = await session([BLUE])
+  piCtx.sessionManager = { getBranch: () => { throw new Error('gone') } }
+  assert.equal(await on.session_start({ type: 'session_start' }, piCtx), undefined)
+  assert.equal(await on.tool_call({ type: 'tool_call', toolName: 'bash', input: { get command() { throw new Error('unreadable') } } }, piCtx), undefined)
 })

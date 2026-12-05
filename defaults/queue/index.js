@@ -134,7 +134,9 @@ export function apply(ctx) {
     if (!next || (unhook && !replace)) return
     try { unhook?.() } catch {}
     api = next
-    const offs = Object.entries(handlers).map(([event, handler]) => next.on(event, handler))
+    // A queue that cannot be asked holds still: it never breaks the session it is in.
+    const quiet = (handler) => (...args) => { try { return handler(...args) } catch { return undefined } }
+    const offs = Object.entries(handlers).map(([event, handler]) => next.on(event, quiet(handler)))
     unhook = () => { for (const off of offs) if (typeof off === 'function') off() }
   }
   ctx.on('pi/ready', (next) => hook(next, true))
