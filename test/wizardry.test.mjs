@@ -1007,3 +1007,34 @@ test('a session opened again has in front what it had already called for', async
   assert.deepEqual(front(), ['cordis_inspect', 'cordis_map', 'plugin_load', 'plugin_reload', 'plugin_unload'])
   await root.fiber.dispose()
 })
+
+test('a conversation opened again is asked for ahead: drawing its calls and results then starts no program', async () => {
+  const childProcess = await import('node:child_process')
+  const { syncBuiltinESMExports } = await import('node:module')
+  const { initTheme } = await import('@earendil-works/pi-coding-agent')
+  const { callText, resultText, drawAhead } = await import('../dist/look.js')
+  initTheme('dark', false)
+  const theme = { fg: (_color, text) => text, bold: (text) => text }
+  const calls = Array.from({ length: 40 }, (_, i) => ({
+    action: { name: 'bash', owner: 'shell', native: true },
+    args: { command: `grep -rn "ahead ${i}" src | head -${i}`, path: `/work/ahead/file${i}.ts`, skipped: null },
+    output: Array.from({ length: 3 + (i % 20) }, (_, n) => `ahead${i}.ts:${n}:\tvalue ${n}`).join('\n'),
+  }))
+  // The title of the action is asked once, here: what is counted below is what each call adds.
+  callText(calls[0].action, {}, theme, false)
+  const real = childProcess.default.spawnSync
+  let runs = 0
+  childProcess.default.spawnSync = (...args) => { runs++; return real(...args) }
+  syncBuiltinESMExports()
+  try {
+    drawAhead(calls.map((call) => call.args), calls.map((call) => call.output))
+    assert.equal(runs, 3, 'a run for the values, one for the results and one for the hints under them, however many calls')
+    const drawn = calls.map((call) => callText(call.action, call.args, theme, false) + resultText(call.output, theme, false))
+    assert.equal(runs, 3, 'and none while they are drawn')
+    assert.match(drawn[39], /^bash {2}command: grep -rn "ahead 39" src \| head -39 · path: \/work\/ahead\/file39\.ts\nahead39\.ts:0: {3}value 0/)
+    assert.match(drawn[39], /\.\.\. \(12 more lines,/)
+  } finally {
+    childProcess.default.spawnSync = real
+    syncBuiltinESMExports()
+  }
+})

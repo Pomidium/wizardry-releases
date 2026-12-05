@@ -231,10 +231,15 @@ smallest and reads as the pattern.
   wide) and two about a title as it reads.
 - **What a redraw costs** (300 calls and results and the header, `kept` answers): 2.4 ms, where
   the compiled Bend took 38 ms, since nothing is asked twice. The first time a call is drawn
-  costs two runs, about 3.5 ms: one for its values (`briefAhead`), one for its result
-  (`result_view` also says whether there is nothing to show; keep it one question). A
-  conversation of 300 calls opened again takes 1.1 s to draw where it took 0.06 s: what is left
-  to do is to ask for every call of a session `ahead` when it is opened.
+  costs two runs, about 3.5 ms: one for its values, one for its result (`result_view` also
+  says whether there is nothing to show; keep it one question).
+- **A conversation that is opened again is asked for ahead** (`drawAhead` in `src/look.ts`,
+  called at `session_start` in `src/pi.ts`): the brief form of every value, the view of every
+  result and the hint under it, in three runs however long the conversation. Drawing 300
+  calls for the first time takes 0.10 s with it (1.3 s without; the Bend took 0.06 s), 3,000
+  calls 0.43 s (10 s without). The questions are built by the helpers `callText` and
+  `resultText` use (`givenOf`, `told`, `outputOf`): when what they ask changes, change it there,
+  or the answers asked ahead are not the ones drawn. A test counts the runs.
 - **Of export and delete's six laws** five are in three clauses Truss proves: `goes` (nothing
   without --yes, nothing when the export failed), `doomed` (never the user's home, never the
   export) and `old_counts` (the old setup never takes wizardry along). Each is stated on the

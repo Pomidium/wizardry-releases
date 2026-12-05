@@ -215,6 +215,27 @@ function whole(value: unknown) {
   return core.expand(plain(value) ?? JSON.stringify(value, null, 2) ?? String(value), '    ')
 }
 
+/** The arguments a call was given: the ones left out (null under strict schemas) are not shown. */
+function givenOf(args: unknown): [string, unknown][] {
+  return args && typeof args === 'object' && !Array.isArray(args)
+    ? Object.entries(args).filter(([, value]) => value !== null && value !== undefined)
+    : []
+}
+
+/** What a call came back with, as one text: what is not text is named by its kind. */
+export function outputOf(content: readonly any[]): string {
+  return content.map((part: any) => (part.type === 'text' ? part.text : `[${part.type}]`)).join('\n')
+}
+
+/**
+ * Ask for everything that drawing these calls and results will ask, in one run of each program.
+ * A conversation that is opened again is drawn all at once: asked one by one, each of its calls
+ * costs a run, and three thousand of them ten seconds.
+ */
+export function drawAhead(calls: readonly unknown[], outputs: readonly string[]) {
+  core.drawAhead(calls.flatMap((args) => givenOf(args).map(([, value]) => told(value))), outputs)
+}
+
 /**
  * The line a call is announced with: its title, the plugin's name in the accent color, then its
  * arguments. Collapsed they follow on the same line, each cut short; expanded each gets its own
@@ -227,14 +248,12 @@ export function callText(action: Pick<RegisteredAction, 'name' | 'owner' | 'titl
   const head = mine
     ? theme.bold(theme.fg('accent', owner)) + theme.bold(theme.fg('toolTitle', title.slice(owner.length)))
     : theme.bold(theme.fg('toolTitle', title))
-  const given = args && typeof args === 'object' && !Array.isArray(args)
-    ? Object.entries(args).filter(([, value]) => value !== null && value !== undefined)
-    : []
+  const given = givenOf(args)
   if (!given.length) return head
   const key = (name: string) => theme.fg('muted', `${name}:`)
   if (expanded) return [head, ...given.map(([name, value]) => `  ${key(name)} ${theme.fg('text', whole(value))}`)].join('\n')
   // Every value of the call is asked for in one run, not one run each.
-  if (given.length > 1) core.briefAhead(given.map(([, value]) => told(value)))
+  if (given.length > 1) core.drawAhead(given.map(([, value]) => told(value)), [])
   return `${head}  ${given.map(([name, value]) => `${key(name)} ${theme.fg('text', brief(value))}`).join(theme.fg('muted', ' · '))}`
 }
 

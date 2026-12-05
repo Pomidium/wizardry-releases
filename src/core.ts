@@ -276,8 +276,16 @@ export const core = {
     look.said('action_title', title ?? '', bit(native), name, owner),
   /** One argument value on the title line: on one line, and cut short. */
   brief: (text: string): string => main.said('brief', text),
-  /** Ask for these values' brief forms in one run, ahead of asking for each. */
-  briefAhead: (texts: readonly string[]): void => main.ahead(texts.map((text) => ['brief', text])),
+  /**
+   * Ask for what drawing these will ask, in one run of each program, ahead of drawing them: the
+   * brief form of each value, the view of each result, collapsed, and the hint under it.
+   */
+  drawAhead(values: readonly string[], outputs: readonly string[]): void {
+    main.ahead(values.map((text) => ['brief', text]))
+    look.ahead(outputs.map((output) => ['result_view', output, bit(false)]))
+    // And what is said of the lines each leaves hidden, now that it is known how many.
+    look.ahead(outputs.map((output) => ['more_hint', core.resultView(output, false).more]))
+  },
   /** Text as the terminal shows it, with `pad` after each newline. */
   expand: (text: string, pad: string): string => look.said('expand', text, pad),
   /** The lines of a result the user is shown, how many more there are, and whether there is nothing to show. */

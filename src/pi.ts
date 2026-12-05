@@ -3,7 +3,7 @@ import { main, type ExtensionAPI, type ExtensionContext, type ToolDefinition } f
 import type { ActionEnv, ActionResult, RegisteredAction } from './actions.js'
 import { Text } from '@earendil-works/pi-tui'
 import { core } from './core.js'
-import { actionTitle, callText, Header, resultText, workingIndicator } from './look.js'
+import { actionTitle, callText, drawAhead, Header, outputOf, resultText, workingIndicator } from './look.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -234,6 +234,19 @@ export class Pi extends Service {
         if (entry.type !== 'message' || entry.message?.role !== 'assistant' || !Array.isArray(entry.message.content)) continue
         for (const part of entry.message.content) if (part?.type === 'toolCall' && typeof part.name === 'string') this.called.add(part.name)
       }
+      // A conversation that is opened again is about to be drawn whole: what drawing its calls
+      // and results will ask is asked now, in one run, and not call by call.
+      if (piCtx.mode === 'tui') {
+        const calls: unknown[] = []
+        const outputs: string[] = []
+        for (const entry of piCtx.sessionManager.getBranch() as any[]) {
+          const message = entry.type === 'message' ? entry.message : undefined
+          if (!Array.isArray(message?.content)) continue
+          if (message.role === 'toolResult') outputs.push(outputOf(message.content))
+          if (message.role === 'assistant') for (const part of message.content) if (part?.type === 'toolCall') calls.push(part.arguments)
+        }
+        if (calls.length || outputs.length) drawAhead(calls, outputs)
+      }
       const waitable = this.actions.list().filter((action) => action.after).map((action) => action.name)
       if (!resumed && waitable.length) {
         const away = this.waiting()
@@ -315,7 +328,7 @@ export class Pi extends Service {
       },
       renderResult: (result, { expanded }, theme, context) => {
         const text = context.lastComponent instanceof Text ? context.lastComponent : new Text('', 0, 0)
-        const output = result.content.map((part: any) => (part.type === 'text' ? part.text : `[${part.type}]`)).join('\n')
+        const output = outputOf(result.content)
         text.setText(resultText(output, theme, expanded))
         return text
       },
