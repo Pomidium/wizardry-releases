@@ -10,12 +10,12 @@ import ../../bend/core.bend as C
 # Words
 # -----
 
-# Whether a character is part of a word. In a cue, `*` and `+` are too: they are its syntax.
+# Whether a character is part of a word. In a cue, `*`, `+` and `~` are too: they are its syntax.
 def is_word(c: Char, cue: Bool) -> Bool:
   match c:
     case Chr{+x}:
       Bool.or(Bool.or(Char.is_alpha(Chr{x}), Char.is_digit(Chr{x})),
-        Bool.or(U32.is_ge(x, 128), Bool.and(cue, Bool.or(U32.is_eq(x, 42), U32.is_eq(x, 43)))))
+        Bool.or(U32.is_ge(x, 128), Bool.and(cue, Bool.or(Bool.or(U32.is_eq(x, 42), U32.is_eq(x, 43)), U32.is_eq(x, 126)))))
 
 # The word read so far (backwards) goes in front of the ones before it, when there is one.
 def push(word: String, acc: List<&2, String>) -> List<&2, String>:
@@ -42,9 +42,11 @@ def words(s: String, cue: Bool) -> List<&2, String>:
 # Cues
 # ----
 #
-# A cue is a phrase, or phrases joined by `+`. A phrase hits when its words stand next to each
-# other in the text; a cue hits when every phrase of it does, anywhere. A word ending in `*`
-# stands for every word that starts with it. "landing page", "write + html", "component*".
+# A cue is a phrase, or phrases joined by `+` or `~`. A phrase hits when its words stand next to
+# each other in the text. Phrases joined by `~` hit when they stand close to each other, in any
+# order: all of them begin within `near` words in a row. A cue hits when every part between its
+# `+` does, anywhere. A word ending in `*` stands for every word that starts with it.
+# "landing page", "write + html", "component*", "build* ~ ui".
 
 # Whether a word of a cue stands for a word of the text.
 def word_hits(pat: String, tok: String) -> Bool:
@@ -75,13 +77,17 @@ def split_put(plus: Bool, h: String, rest: List<&2, List<&2, String>>) -> List<&
     case False{} Con{p, ps}:
       (h <> p) <> ps
 
-# The phrases of a cue's words: cut at every `+`.
-def phrases(ws: List<&2, String>) -> List<&2, List<&2, String>>:
+# Words cut at every `sep`.
+def cut(ws: List<&2, String>, +sep: String) -> List<&2, List<&2, String>>:
   match ws:
     case Nil{}:
       Nil{}
     case Con{+h, t}:
-      split_put(String.eq(h, "+"), h, phrases(t))
+      split_put(String.eq(h, sep), h, cut(t, sep))
+
+# The parts of a cue's words: cut at every `+`.
+def phrases(ws: List<&2, String>) -> List<&2, List<&2, String>>:
+  cut(ws, "+")
 
 # Whether the text starts with the phrase.
 def starts(phrase: List<&2, String>, toks: List<&2, String>) -> Bool:
@@ -104,7 +110,52 @@ def occurs_go(toks: List<&2, String>, +phrase: List<&2, String>, found: Bool) ->
 def occurs(toks: List<&2, String>, phrase: List<&2, String>) -> Bool:
   occurs_go(toks, phrase, False{})
 
-# Whether every phrase stands in the text. `some` is whether one with words in it was seen: a cue
+# How many words in a row count as close: "build a small page for the ui" is, a paragraph is not.
+def near() -> Nat:
+  8n
+
+# Whether the phrase begins at one of the first `n` words of the text.
+def within(n: Nat, +phrase: List<&2, String>, toks: List<&2, String>) -> Bool:
+  match n toks:
+    case 0n _:
+      False{}
+    case 1n+p Nil{}:
+      False{}
+    case 1n+p Con{+h, +t}:
+      Bool.or(starts(phrase, h <> t), within(p, phrase, t))
+
+# Whether every phrase begins within the first `near` words of the text. `some` as in `all_occur`.
+def all_within(ps: List<&2, List<&2, String>>, +toks: List<&2, String>, some: Bool) -> Bool:
+  match ps:
+    case Nil{}:
+      some
+    case Con{Nil{}, rest}:
+      all_within(rest, toks, some)
+    case Con{Con{w, ws}, rest}:
+      Bool.and(within(near(), w <> ws, toks), all_within(rest, toks, True{}))
+
+# Whether the phrases stand close to each other somewhere in the text. A tail call per word.
+def close_go(toks: List<&2, String>, +ps: List<&2, List<&2, String>>, found: Bool) -> Bool:
+  match toks:
+    case Nil{}:
+      found
+    case Con{+h, +t}:
+      close_go(t, ps, Bool.or(found, all_within(ps, h <> t, False{})))
+
+# Whether a part of a cue, cut at its `~`, hits: one phrase stands in the text, several stand
+# close to each other. A part with no words in it hits nothing.
+def part_hits(ps: List<&2, List<&2, String>>, +toks: List<&2, String>) -> Bool:
+  match ps:
+    case Nil{}:
+      False{}
+    case Con{Nil{}, rest}:
+      part_hits(rest, toks)
+    case Con{Con{w, ws}, Nil{}}:
+      occurs(toks, w <> ws)
+    case Con{Con{w, ws}, Con{q, qs}}:
+      close_go(toks, (w <> ws) <> q <> qs, False{})
+
+# Whether every part stands in the text. `some` is whether one with words in it was seen: a cue
 # with no words in it hits nothing, so an empty cue can never fire a rule on everything.
 def all_occur(ps: List<&2, List<&2, String>>, +toks: List<&2, String>, some: Bool) -> Bool:
   match ps:
@@ -113,7 +164,7 @@ def all_occur(ps: List<&2, List<&2, String>>, +toks: List<&2, String>, some: Boo
     case Con{Nil{}, rest}:
       all_occur(rest, toks, some)
     case Con{Con{w, ws}, rest}:
-      Bool.and(occurs(toks, w <> ws), all_occur(rest, toks, True{}))
+      Bool.and(part_hits(cut(w <> ws, "~"), toks), all_occur(rest, toks, True{}))
 
 # Whether a cue hits a text, given as its words.
 def cue_hits(cue: String, toks: List<&2, String>) -> Bool:
@@ -217,12 +268,15 @@ def teach(file: String) -> String:
     "If the user is stating a standing preference (\"whenever X, do Y\"), keep it as a rule in ", file,
     ", a JSON list you edit with write/edit; it holds from the next step, in every session. A rule:\n",
     "{\"name\": \"blue-ui\", \"when\": {\"asked\": [\"ui\", \"website\", \"landing page\", \"component*\"], ",
-    "\"doing\": [\"write + html\", \"write + css\", \"edit + tsx\"]}, \"then\": \"Make the UI blue.\", \"run\": \"\"}\n",
+    "\"thinking\": [\"build* ~ ui\", \"design* ~ page\"], \"doing\": [\"write + html\", \"write + css\", \"edit + tsx\"]}, ",
+    "\"then\": \"Make the UI blue.\", \"run\": \"\"}\n",
     "`when` holds cues per state: asked (the user's message), thinking (your own reasoning and replies), ",
     "doing (an action's name and the first line of each argument, before it runs), seen (an action's result). A cue is a phrase of whole words, ",
-    "case ignored; `+` joins phrases that must all occur; a final `*` matches any ending. Any cue hitting fires the rule, ",
+    "case ignored; `+` joins phrases that must all occur; `~` joins phrases that must occur within 8 words of each other, in any order; ",
+    "a final `*` matches any ending. Any cue hitting fires the rule, ",
     "once per session: `then` is shown to you at that moment and at no other, with the output of the shell command `run` if set. ",
-    "Choose cues wide enough to catch the situation however it is worded, and few states. ",
+    "Choose cues wide enough to catch the situation however it is worded, and few states. Give every rule `thinking` cues, ",
+    "written for how you would word the situation to yourself: a bare common word fires on anything, so pair words with `~`. ",
     "Do not keep the preference anywhere else. If the user is not stating one, ignore this."])
 
 def listed_one(name: String, then: String) -> String:

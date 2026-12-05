@@ -1223,11 +1223,13 @@ function $is_word(_c_0, _cue_0) {
   const _x_2 = $$Char_is_digit(_c_0);
   const _x_3 = (_x_0 === 42);
   const _x_4 = (_x_0 === 43);
-  const _x_5 = (_x_0 >= 128);
-  const _x_6 = $$Bool_and(_cue_0, (_x_3 || _x_4));
-  const _x_7 = (_x_1 || _x_2);
-  const _x_8 = (_x_5 || _x_6);
-  return (_x_7 || _x_8);
+  const _x_5 = (_x_3 || _x_4);
+  const _x_6 = (_x_0 === 126);
+  const _x_7 = (_x_0 >= 128);
+  const _x_8 = $$Bool_and(_cue_0, (_x_5 || _x_6));
+  const _x_9 = (_x_1 || _x_2);
+  const _x_10 = (_x_7 || _x_8);
+  return (_x_9 || _x_10);
 }
 
 function $push(_word_0, _acc_0) {
@@ -1312,14 +1314,18 @@ function $split_put(_plus_0, _h_0, _rest_0) {
   }
 }
 
-function $phrases(_ws_0) {
+function $cut(_ws_0, _sep_0) {
   if (_ws_0.$ === "Nil") {
     return {$: "Nil"};
   } else {
     const _h_0 = _ws_0["head"];
     const _t_0 = _ws_0["tail"];
-    return $split_put($$String_eq(_h_0, "+"), _h_0, $$phrases(_t_0));
+    return $split_put($$String_eq(_h_0, _sep_0), _h_0, $$cut(_t_0, _sep_0));
   }
+}
+
+function $phrases(_ws_0) {
+  return $cut(_ws_0, "+");
 }
 
 function $starts(_phrase_0, _toks_0) {
@@ -1363,6 +1369,106 @@ function $occurs(_toks_0, _phrase_0) {
   return $occurs_go(_toks_0, _phrase_0, false);
 }
 
+function $near() {
+  return 8;
+}
+
+function $within(_n_0, _phrase_0, _toks_0) {
+  if (_n_0 == 0) {
+    return false;
+  } else {
+    const _p_0 = (_n_0 - 1);
+    if (_toks_0.$ === "Nil") {
+      return false;
+    } else {
+      const _h_0 = _toks_0["head"];
+      const _t_0 = _toks_0["tail"];
+      const _x_0 = $$starts(_phrase_0, {$: "Con", "head": _h_0, "tail": _t_0});
+      const _x_1 = $$within(_p_0, _phrase_0, _t_0);
+      return (_x_0 || _x_1);
+    }
+  }
+}
+
+function $all_within($0, $1, $2) {
+  for (;;) {
+    {
+      const _ps_0 = $0;
+      const _toks_0 = $1;
+      const _some_0 = $2;
+      if (_ps_0.$ === "Nil") {
+        return _some_0;
+      } else {
+        const _t_0 = _ps_0["head"];
+        if (_t_0.$ === "Nil") {
+          const _rest_0 = _ps_0["tail"];
+          $0 = _rest_0;
+          $1 = _toks_0;
+          $2 = _some_0;
+          continue;
+        } else {
+          const _w_0 = _t_0["head"];
+          const _ws_0 = _t_0["tail"];
+          const _rest_1 = _ps_0["tail"];
+          return $Bool_and($$within($$near(), {$: "Con", "head": _w_0, "tail": _ws_0}, _toks_0), $$all_within(_rest_1, _toks_0, true));
+        }
+      }
+    }
+  }
+}
+
+function $close_go($0, $1, $2) {
+  for (;;) {
+    {
+      const _toks_0 = $0;
+      const _ps_0 = $1;
+      const _found_0 = $2;
+      if (_toks_0.$ === "Nil") {
+        return _found_0;
+      } else {
+        const _h_0 = _toks_0["head"];
+        const _t_0 = _toks_0["tail"];
+        const _x_0 = $$all_within(_ps_0, {$: "Con", "head": _h_0, "tail": _t_0}, false);
+        $0 = _t_0;
+        $1 = _ps_0;
+        $2 = (_found_0 || _x_0);
+        continue;
+      }
+    }
+  }
+}
+
+function $part_hits($0, $1) {
+  for (;;) {
+    {
+      const _ps_0 = $0;
+      const _toks_0 = $1;
+      if (_ps_0.$ === "Nil") {
+        return false;
+      } else {
+        const _t_0 = _ps_0["head"];
+        if (_t_0.$ === "Nil") {
+          const _rest_0 = _ps_0["tail"];
+          $0 = _rest_0;
+          $1 = _toks_0;
+          continue;
+        } else {
+          const _w_0 = _t_0["head"];
+          const _ws_0 = _t_0["tail"];
+          const _t_1 = _ps_0["tail"];
+          if (_t_1.$ === "Nil") {
+            return $occurs(_toks_0, {$: "Con", "head": _w_0, "tail": _ws_0});
+          } else {
+            const _q_0 = _t_1["head"];
+            const _qs_0 = _t_1["tail"];
+            return $close_go(_toks_0, {$: "Con", "head": {$: "Con", "head": _w_0, "tail": _ws_0}, "tail": {$: "Con", "head": _q_0, "tail": _qs_0}}, false);
+          }
+        }
+      }
+    }
+  }
+}
+
 function $all_occur($0, $1, $2) {
   for (;;) {
     {
@@ -1383,7 +1489,7 @@ function $all_occur($0, $1, $2) {
           const _w_0 = _t_0["head"];
           const _ws_0 = _t_0["tail"];
           const _rest_1 = _ps_0["tail"];
-          return $Bool_and($$occurs(_toks_0, {$: "Con", "head": _w_0, "tail": _ws_0}), $$all_occur(_rest_1, _toks_0, true));
+          return $Bool_and($$part_hits($$cut({$: "Con", "head": _w_0, "tail": _ws_0}, "~"), _toks_0), $$all_occur(_rest_1, _toks_0, true));
         }
       }
     }
@@ -1502,7 +1608,7 @@ function $teach_cues() {
 }
 
 function $teach(_file_0) {
-  return $String_concat({$: "Con", "head": "If the user is stating a standing preference (\"whenever X, do Y\"), keep it as a rule in ", "tail": {$: "Con", "head": _file_0, "tail": {$: "Con", "head": ", a JSON list you edit with write/edit; it holds from the next step, in every session. A rule:\n", "tail": {$: "Con", "head": "{\"name\": \"blue-ui\", \"when\": {\"asked\": [\"ui\", \"website\", \"landing page\", \"component*\"], ", "tail": {$: "Con", "head": "\"doing\": [\"write + html\", \"write + css\", \"edit + tsx\"]}, \"then\": \"Make the UI blue.\", \"run\": \"\"}\n", "tail": {$: "Con", "head": "`when` holds cues per state: asked (the user's message), thinking (your own reasoning and replies), ", "tail": {$: "Con", "head": "doing (an action's name and the first line of each argument, before it runs), seen (an action's result). A cue is a phrase of whole words, ", "tail": {$: "Con", "head": "case ignored; `+` joins phrases that must all occur; a final `*` matches any ending. Any cue hitting fires the rule, ", "tail": {$: "Con", "head": "once per session: `then` is shown to you at that moment and at no other, with the output of the shell command `run` if set. ", "tail": {$: "Con", "head": "Choose cues wide enough to catch the situation however it is worded, and few states. ", "tail": {$: "Con", "head": "Do not keep the preference anywhere else. If the user is not stating one, ignore this.", "tail": {$: "Nil"}}}}}}}}}}}});
+  return $String_concat({$: "Con", "head": "If the user is stating a standing preference (\"whenever X, do Y\"), keep it as a rule in ", "tail": {$: "Con", "head": _file_0, "tail": {$: "Con", "head": ", a JSON list you edit with write/edit; it holds from the next step, in every session. A rule:\n", "tail": {$: "Con", "head": "{\"name\": \"blue-ui\", \"when\": {\"asked\": [\"ui\", \"website\", \"landing page\", \"component*\"], ", "tail": {$: "Con", "head": "\"thinking\": [\"build* ~ ui\", \"design* ~ page\"], \"doing\": [\"write + html\", \"write + css\", \"edit + tsx\"]}, ", "tail": {$: "Con", "head": "\"then\": \"Make the UI blue.\", \"run\": \"\"}\n", "tail": {$: "Con", "head": "`when` holds cues per state: asked (the user's message), thinking (your own reasoning and replies), ", "tail": {$: "Con", "head": "doing (an action's name and the first line of each argument, before it runs), seen (an action's result). A cue is a phrase of whole words, ", "tail": {$: "Con", "head": "case ignored; `+` joins phrases that must all occur; `~` joins phrases that must occur within 8 words of each other, in any order; ", "tail": {$: "Con", "head": "a final `*` matches any ending. Any cue hitting fires the rule, ", "tail": {$: "Con", "head": "once per session: `then` is shown to you at that moment and at no other, with the output of the shell command `run` if set. ", "tail": {$: "Con", "head": "Choose cues wide enough to catch the situation however it is worded, and few states. Give every rule `thinking` cues, ", "tail": {$: "Con", "head": "written for how you would word the situation to yourself: a bare common word fires on anything, so pair words with `~`. ", "tail": {$: "Con", "head": "Do not keep the preference anywhere else. If the user is not stating one, ignore this.", "tail": {$: "Nil"}}}}}}}}}}}}}}});
 }
 
 function $listed_one(_name_0, _then_0) {
@@ -2183,12 +2289,16 @@ const $$push = $push;
 const $$is_word = $is_word;
 const $$Char_to_lower = $Char_to_lower;
 const $$word_hits = $word_hits;
-const $$phrases = $phrases;
+const $$cut = $cut;
 const $$names = $names;
 const $$starts = $starts;
-const $$occurs = $occurs;
+const $$within = $within;
+const $$near = $near;
+const $$all_within = $all_within;
+const $$part_hits = $part_hits;
 const $$all_occur = $all_occur;
 const $$words = $words;
+const $$phrases = $phrases;
 const $$cue_hits = $cue_hits;
 const $$any_hits = $any_hits;
 const $$due_on = $due_on;
@@ -2367,10 +2477,16 @@ const $$String_join_go = $String_join_go;export default {
   "word_hits": run_lib((a0,a1) => run_loop($word_hits(str_in(a0),str_in(a1))), 2),
   "names": run_lib((a0,a1) => run_loop($names(str_in(a0),str_in(a1))), 2),
   "split_put": run_lib((a0,a1,a2) => run_loop($split_put(a0,str_in(a1),a2)), 3),
+  "cut": run_lib((a0,a1) => run_loop($cut(a0,str_in(a1))), 2),
   "phrases": run_lib((a0) => run_loop($phrases(a0)), 1),
   "starts": run_lib((a0,a1) => run_loop($starts(a0,a1)), 2),
   "occurs_go": run_lib((a0,a1,a2) => run_loop($occurs_go(a0,a1,a2)), 3),
   "occurs": run_lib((a0,a1) => run_loop($occurs(a0,a1)), 2),
+  "near": run_lib(() => run_loop($near()), 0),
+  "within": run_lib((a0,a1,a2) => run_loop($within(nat_in(a0),a1,a2)), 3),
+  "all_within": run_lib((a0,a1,a2) => run_loop($all_within(a0,a1,a2)), 3),
+  "close_go": run_lib((a0,a1,a2) => run_loop($close_go(a0,a1,a2)), 3),
+  "part_hits": run_lib((a0,a1) => run_loop($part_hits(a0,a1)), 2),
   "all_occur": run_lib((a0,a1,a2) => run_loop($all_occur(a0,a1,a2)), 3),
   "cue_hits": run_lib((a0,a1) => run_loop($cue_hits(str_in(a0),a1)), 2),
   "any_hits": run_lib((a0,a1) => run_loop($any_hits(a0,a1)), 2),

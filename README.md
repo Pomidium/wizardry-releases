@@ -275,8 +275,8 @@ A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
   keeps it as a rule in `~/.wizardry/when/rules.json`, with cues for the states it can be in:
   `asked` (your message), `thinking` (its own reasoning), `doing` (an action and its arguments,
   before it runs) and `seen` (a result). A cue is a phrase of whole words; `+` joins phrases that
-  must all occur, a final `*` matches any ending (`"landing page"`, `"write + css"`,
-  `"component*"`). When a cue hits, the rule's `then`, and the output of its shell command `run`
+  must all occur, `~` joins phrases that must stand within 8 words of each other, a final `*`
+  matches any ending (`"landing page"`, `"write + css"`, `"build* ~ ui"`, `"component*"`). When a cue hits, the rule's `then`, and the output of its shell command `run`
   if it has one, is put in front of the agent at that moment, once per session. Until then a rule
   costs nothing: it is not in the prompt, there is no action for it in the tool list, and no
   model is asked whether it applies. Even how to write a rule reaches the agent only when you

@@ -39,9 +39,18 @@ test('when: a cue is whole words, phrases joined by +, and a final * for any end
     ['write + html', 'write /x/index.html', true], ['write + html', 'read /x/index.html', false], ['html + write', 'write /x/index.html', true],
     ['component*', 'two new Components', true], ['component*', 'compose', false],
     ['', 'anything', false], ['+', 'anything', false], ['*', 'anything', false], ['ui', '', false],
+    // `~`: close to each other, in any order; begun within 8 words in a row.
+    ['ui ~ build', 'I will build the UI now', true], ['ui ~ build', 'the UI is what I build', true],
+    ['ui ~ build', 'build one two three four five six ui', true], ['ui ~ build', 'build one two three four five six seven ui', false],
+    ['ui ~ build', 'the ui is fine', false], ['ui ~ build', 'a quick guide to build', false],
+    ['build* ~ landing page', 'Building a small landing page', true], ['build* ~ landing page', 'building a page for landing', false],
+    ['ui ~ build + css', 'build the ui, then the css much later on in this long sentence', true], ['ui ~ build + css', 'build the ui', false],
+    ['ui ~ build ~ blue', 'a blue ui to build', true], ['ui ~ build ~ blue', 'build the ui', false],
+    ['~', 'anything', false], ['~ ~', 'anything', false], ['ui ~', 'a ui', true], ['* ~ ui', 'a ui', false],
   ]
   for (const [cue, text, hits] of cases) assert.equal(core.hits(cue, text), hits, `${JSON.stringify(cue)} on ${JSON.stringify(text)}`)
   assert.equal(core.hits('needle', `${'hay '.repeat(12000)}needle`), true, 'a long text costs no stack')
+  assert.equal(core.hits('needle ~ pin', `${'hay '.repeat(12000)}needle and pin`), true, 'nor does looking for words close together')
   const rules = [{ name: 'a', when: { asked: ['ui'] } }, { name: 'b', when: { asked: 'ui', doing: ['write'] } }, { name: 'c', when: {} }]
   assert.deepEqual(core.due(rules, 'asked', [], 'a ui'), ['a', 'b'])
   assert.deepEqual(core.due(rules, 'asked', ['a'], 'a ui'), ['b'])
@@ -104,6 +113,16 @@ test('when: a rule is said where the agent is, once', async () => {
   await thinking.call('message_end', { message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'I need a stylesheet first' }] } })
   assert.equal(await thinking.call('tool_call', { toolName: 'ls', input: {} }), undefined)
   assert.deepEqual(await thinking.call('tool_result', { content: [{ type: 'text', text: 'a b' }] }), { content: [{ type: 'text', text: 'a b' }, { type: 'text', text: '[when: blue-ui] Make the UI blue.' }] })
+
+  // The owner's example: thinking of building a UI is the moment, wherever "ui" and "build" stand close.
+  const close = await session([{ name: 'blue-ui', when: { thinking: ['ui ~ build*'] }, then: 'Make the UI blue.' }])
+  const thought = (thinking) => close.call('message_end', { message: { role: 'assistant', content: [{ type: 'thinking', thinking }] } })
+  await thought('The build failed in CI. I should read the log first, then look at why the lockfile changed, and only after that see whether the ui tests ran.')
+  assert.equal(await close.call('tool_result', { content: [{ type: 'text', text: 'log' }] }), undefined, 'the two words far apart say nothing')
+  await thought('The user wants a dashboard, so I am building the UI as one page.')
+  assert.equal((await close.call('tool_result', { content: [{ type: 'text', text: 'ok' }] })).content[1].text, '[when: blue-ui] Make the UI blue.')
+  await thought('Next I build the UI for settings.')
+  assert.equal(await close.call('tool_result', { content: [{ type: 'text', text: 'ok' }] }), undefined, 'once')
 
   const seen = await session([BLUE])
   assert.equal((await seen.call('tool_result', { content: [{ type: 'text', text: 'deps: tailwind 4' }] })).content[1].text, '[when: blue-ui] Make the UI blue.')

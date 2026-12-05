@@ -273,7 +273,9 @@ commit `core.mjs` with it. Its proofs import wizardry's own (`../../PROOF.bend`)
   `mind`, or anything else that is there when no rule applies (`nothing_fired_nothing_said`).
 - A rule is `{name, when: {asked, thinking, doing, seen}, then, run?}` in
   `$WIZARDRY_HOME/when/rules.json`, read again when the file changes. Whether one fires is word
-  matching in Bend (`cue_hits`); the model's part is writing good cues, once.
+  matching in Bend (`cue_hits`); the model's part is writing good cues, once. In a cue `+` asks
+  for every phrase anywhere and `~` for phrases close together (`near`, 8 words): that is what
+  makes a `thinking` cue usable, since a lone common word fires on any thought.
 - Where it is said: `asked` as a message beside the user's, `doing` by blocking that call once
   with the rule as the reason (and the other calls of the same step, so none runs ahead of it),
   `thinking` and `seen` as text added to a tool result.
