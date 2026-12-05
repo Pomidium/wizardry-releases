@@ -1,0 +1,101 @@
+// wizardry's decisions: which plugins load and what switching one off or on writes down, what a
+// restart carries over, the agent's own tools, and the words about plugins. (The rest of the
+// core is still Bend, bend/core.bend, on its way here.)
+//
+// The host (src/core.ts) asks one thing per run, and keeps each answer; wire/wire.truss says how.
+
+// The field at `at`, or an empty one where the input has ended: what is asked says how many it reads.
+function maybe(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let it = field(input, at)
+    if it.ok { it } else { Field { ok: true, at: at, stop: at } }
+}
+
+// What is asked with no more than a few texts and yes or no.
+function simple(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field) -> Bool
+    effects { host_io, read(input), write_stdout }
+{
+    if is(input, op, &"remembered") { put_bool(remembered(yes(input, a), yes(input, b))); return true }
+    if is(input, op, &"is_core") { put_bool(is_core(input, a)); return true }
+    if is(input, op, &"usable") { put_bool(usable(hidden(input, a), yes(input, b), yes(input, c), is_module(input, a))); return true }
+    if is(input, op, &"stem") { stem(input, a); return true }
+    if is(input, op, &"brief") { put_brief(input, a.at, a.stop); return true }
+    if is(input, op, &"rtk_skips") { put_bool(rtk_leaves(input, yes(input, a), b)); return true }
+    if is(input, op, &"update_line") { update_line(input, a); return true }
+    if is(input, op, &"updated") { put_bool(begins(input, a.at, a.stop, &"updated to")); return true }
+    if is(input, op, &"update_asked") {
+        // Nothing after `update` is "update now"; `on` and `off` are the switch.
+        if a.stop <= a.at { say(&"Now") } else if is(input, a, &"on") { say(&"On") } else if is(input, a, &"off") { say(&"Off") } else { say(&"Unclear") }
+        return true
+    }
+    if is(input, op, &"switch_act") {
+        let act = switch_act(yes(input, a), yes(input, b))
+        if act == LOADS { say(&"Loads") } else if act == UNLOADS { say(&"Unloads") } else { say(&"Stays") }
+        return true
+    }
+    if is(input, op, &"label") { label(input, a, b); return true }
+    if is(input, op, &"plan") { plan(input, a.stop, count(input, a)); return true }
+    false
+}
+
+// What is asked that begins with a list.
+function of_list(input: &Slice<UInt8>, op: Field, first: Fields) -> Bool
+    effects { read(input), write_stdout }
+{
+    if is(input, op, &"pick_name") { pick_name(input, first); return true }
+    let after = maybe(input, first.stop)
+    if is(input, op, &"among") { put_bool(among(input, first, after)); return true }
+    if is(input, op, &"switched_off") { switched_off(input, first, after); return true }
+    if is(input, op, &"switched_on") { switched_on(input, first, after); return true }
+    let second = fields(input, first.stop)
+    if second.ok == false { return false }
+    if is(input, op, &"without") { sifted(input, first, second, true); return true }
+    if is(input, op, &"only") { sifted(input, first, second, false); return true }
+    if is(input, op, &"restore_unloads") { restore_unloads(input, first, second); return true }
+    if is(input, op, &"restart_args") {
+        let opens = field(input, second.stop)
+        let session = field(input, opens.stop)
+        if opens.ok == false or session.ok == false { return false }
+        restart_args(input, first, second, yes(input, opens), session)
+        return true
+    }
+    if is(input, op, &"focus_active") {
+        let take = fields(input, second.stop)
+        if take.ok == false { return false }
+        focus_active(input, first, second, take)
+        return true
+    }
+    false
+}
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"core"); return 0 }
+    let a = maybe(input, op.stop)
+    let b = maybe(input, a.stop)
+    let c = maybe(input, b.stop)
+    if simple(input, op, a, b, c) { return 0 }
+    if is(input, op, &"inspect_line") or is(input, op, &"loaded_text") {
+        let actions = fields(input, c.stop)
+        if actions.ok == false { return 64 }
+        if is(input, op, &"inspect_line") { inspect_line(input, a, b, c, actions) } else { loaded_text(input, a, b, c, actions) }
+        return 0
+    }
+    if is(input, op, &"described") {
+        let notes = fields(input, a.stop)
+        if notes.ok == false { return 64 }
+        described(input, a, notes)
+        return 0
+    }
+    let first = fields(input, op.stop)
+    if first.ok and of_list(input, op, first) { return 0 }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    serve()
+}

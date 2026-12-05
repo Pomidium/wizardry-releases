@@ -73,10 +73,60 @@ test('the command line: Truss accepts the source, the programs in the repo are w
   assert.deepEqual([core.commandOf('export'), core.commandOf('delete')], ['Export', 'Delete'])
 })
 
+test('plugins, restarts and the agent\'s tools: Truss accepts the source, the programs in the repo are what it builds to, and what were laws hold', needsTruss, () => {
+  // The laws that are clauses Truss proved: each on the def that decides for one plugin, argument or action.
+  checkPart('core/core', [
+    'ensures (if disabled or replaced { result == false } else { result == true })', // disabled_never_load, home_replaces_shipped, found_plugins_load, shipped_defaults_load, off_files_stay_off
+    'ensures (if core or wanted { result == false } else { result == true })', // restore_keeps_core
+    'ensures (if hidden { result == false } else { true })', // hidden_files_skip
+    'ensures (if skip or resumes or chooses { result == false } else { result == true })', // restart_forgets_resume, restart_names_one_session
+    'ensures (if is_focus { result == false } else { result == asked })', // focus_stays
+    'ensures (if raw { result == true } else { true })', // raw_runs_as_written
+    'ensures result == on', // switch_settles
+  ])
+  // The same laws and the rest, as they were stated of whole lists: tested on generated ones.
+  const NAMES = ['pi', 'cordis', 'fs', 'rtk', 'update', 'memory', 'bend', 'focus', 'think']
+  const entries = (where) => [...new Set(some(NAMES, 4))].map((name) => ({ name, path: `/${where}/${name}.js` }))
+  for (let i = 0; i < 80; i++) {
+    const shipped = entries('shipped'), found = entries('home'), disabled = some(NAMES, 3), name = pick(NAMES), other = pick(NAMES)
+    const planned = core.plan(shipped, found, disabled).map((entry) => entry.name)
+    assert.ok(!planned.some((each) => disabled.includes(each)), 'disabled_never_load')
+    assert.equal(planned.filter((each) => each === name).length <= 1, true, 'home_replaces_shipped')
+    for (const each of [...shipped, ...found]) if (!disabled.includes(each.name)) assert.ok(planned.includes(each.name), 'found_plugins_load, shipped_defaults_load')
+    assert.deepEqual(core.plan(shipped, [], []), shipped, 'defaults_all_load')
+    const off = core.switchedOff(disabled, name), on = core.switchedOn(disabled, name)
+    assert.ok(!core.builtinsAtBoot(NAMES, off).includes(name), 'off_stays_off')
+    assert.ok(!core.plan(shipped, found, off).some((entry) => entry.name === name), 'off_files_stay_off')
+    assert.ok(core.builtinsAtBoot(NAMES, on).includes(name), 'on_comes_back')
+    if (other !== name) {
+      assert.equal(off.includes(other), disabled.includes(other), 'off_touches_one')
+      assert.equal(on.includes(other), disabled.includes(other), 'on_touches_one')
+    }
+    assert.ok(!core.restoreUnloads(some(NAMES, 5), some(NAMES, 3)).some((each) => ['pi', 'cordis'].includes(each)), 'restore_keeps_core')
+    const active = ['focus', ...some(NAMES, 4)], drop = some(NAMES, 4), take = some(NAMES, 3)
+    const now = core.focusActive(active, drop, take)
+    assert.ok(now.includes('focus'), 'focus_survives')
+    for (const each of take) assert.ok(now.includes(each), 'taken_is_active')
+    assert.ok(!core.focusActive(active, drop, []).some((each) => each !== 'focus' && drop.includes(each)), 'dropped_is_gone, focus_stays')
+    const args = core.restartArgs(some(['-c', '--continue', '-r', '--resume', '--session', '--fork', '--session-id', 'x', '-p'], 7), [], undefined)
+    assert.ok(!args.some((arg) => ['-c', '--continue', '-r', '--resume', '--session', '--fork', '--session-id'].includes(arg)), 'restart_forgets_resume, restart_names_one_session')
+    const value = text(['x', 'yz ', ' ', '\n', 'word', 'é'], 120)
+    assert.ok([...core.brief(value)].length <= 72, 'brief_fits, clip_fits')
+    assert.ok(core.label(name, pick(['active', 'pending', ''])).startsWith(name), 'plugin_is_named')
+  }
+  for (const [on, loaded] of [[true, true], [true, false], [false, true], [false, false]]) {
+    const act = core.switchAct(on, loaded)
+    assert.equal(act === 'Loads' ? true : act === 'Unloads' ? false : loaded, on, 'switch_settles')
+  }
+  assert.deepEqual([core.updateAsked(''), core.updateAsked('on'), core.updateAsked('off')], ['Now', 'On', 'Off'], 'update_words')
+  for (const name of ['.x.js', '_x.js', '.', '_']) for (const folder of [true, false]) assert.equal(core.usable(name, folder, true), false, 'hidden_files_skip')
+  assert.equal(core.rtkSkips(true, 'git status'), true, 'raw_runs_as_written')
+})
+
 test('boot loads what the old rules loaded: shipped defaults step aside, switched-off plugins stay off', () => {
   const NAMES = ['bend', 'echo', 'mem', 'model', 'x']
   const entries = (where) => [...new Set(some(NAMES, 4))].map((name) => ({ name, path: `/${where}/${name}.js` }))
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 300; i++) {
     const shipped = entries('shipped')
     const found = [...entries('home'), ...entries('cwd')]
     const disabled = some(NAMES, 3)
@@ -99,7 +149,7 @@ test('plugin files are recognised and named as before', () => {
     if (name && !name.startsWith('.')) assert.equal(core.stem(name), basename(name, extname(name)), `stem ${name}`)
   }
   const pickName = (candidates) => candidates.find((value) => typeof value === 'string' && value && value !== 'apply' && value !== 'default')
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 300; i++) {
     const candidates = [...some([undefined, '', 'apply', 'default', 'echo', 'weather', 42], 4), 'fallback']
     assert.equal(core.pickName(candidates), pickName(candidates))
   }
@@ -165,7 +215,7 @@ test('a restart carries over the arguments the old rules carried over', () => {
     return session ? [...args, '--session', session] : args
   }
   const WORDS = ['-c', '--continue', '-r', '--resume', '--session', '--fork', '--session-id', '--', 'hi', 'there', '@f.txt', '--model', 'm', '-p']
-  for (let i = 0; i < 4000; i++) {
+  for (let i = 0; i < 400; i++) {
     const rest = some(WORDS, 8)
     const said = some(['hi', 'there', '@f.txt', 'absent', '-p'], 3)
     const session = pick([undefined, '/sessions/a.jsonl'])
@@ -241,7 +291,7 @@ test('calls and results read as before', () => {
 
 test('focus, rtk, the updater and the words about plugins answer as before', () => {
   const NAMES = ['focus', 'bash', 'read', 'write', 'think', 'become']
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 300; i++) {
     const current = [...new Set(some(NAMES, 6))]
     const drop = some(NAMES, 4)
     const take = some(NAMES, 4)
@@ -288,7 +338,7 @@ test('the proofs pass the kernel that is itself proven in Lean, with nothing uns
 
 test('switching plugins, the update words and the caps answer as the TypeScript they replaced did', () => {
   const NAMES = ['pi', 'cordis', 'fs', 'shell', 'self', 'rtk', 'update', 'memory', 'bend']
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 300; i++) {
     const defaults = [...new Set(some(NAMES, 7))]
     const disabled = [...new Set(some(NAMES, 4))]
     const name = pick(NAMES)

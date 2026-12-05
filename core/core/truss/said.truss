@@ -1,0 +1,69 @@
+// Words about plugins.
+
+// The actions with ", " between them, or (none).
+function listed(input: &Slice<UInt8>, actions: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    if actions.n == 0 { say(&"(none)") } else { put_joined(input, actions, &", ") }
+}
+
+// A plugin in the header: its name, and its state when that is not "active".
+function label(input: &Slice<UInt8>, name: Field, state: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, name.at, name.stop)
+    if is(input, state, &"active") == false {
+        say(&" (")
+        put(input, state.at, state.stop)
+        say(&")")
+    }
+}
+
+// A plugin as `cordis_inspect` lists it.
+function inspect_line(input: &Slice<UInt8>, name: Field, state: Field, source: Field, actions: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, name.at, name.stop)
+    say(&" [")
+    put(input, state.at, state.stop)
+    say(&"] ")
+    put(input, source.at, source.stop)
+    say(&"\n  actions: ")
+    listed(input, actions)
+}
+
+// What the agent is told after loading or reloading a plugin.
+function loaded_text(input: &Slice<UInt8>, verb: Field, name: Field, state: Field, actions: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, verb.at, verb.stop)
+    say(&" \"")
+    put(input, name.at, name.stop)
+    if is(input, state, &"pending") {
+        say(&"\" [pending]: it injects a service nothing provides yet, and starts when one does.")
+        return
+    }
+    say(&"\" [")
+    put(input, state.at, state.stop)
+    say(&"]. Actions: ")
+    listed(input, actions)
+}
+
+// The description the agent is shown: the action's own, then a note from every layer around it.
+function described(input: &Slice<UInt8>, description: Field, notes: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, description.at, description.stop)
+    let mutable cursor = notes.at
+    let mutable i: UnsignedWord = 0
+    while i < notes.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if it.stop > it.at {
+            say(&"\n\n")
+            put(input, it.at, it.stop)
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+}

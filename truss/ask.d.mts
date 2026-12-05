@@ -10,4 +10,6 @@ export function program(url: string | URL, name: string, options?: { kept?: bool
   said: (...fields: Sent[]) => string
   listed: (...fields: Sent[]) => string[]
   parted: (...fields: Sent[]) => string[]
+  /** Ask these in one run and keep the answers (a `kept` program only). */
+  ahead: (questions: readonly (readonly Sent[])[]) => void
 }

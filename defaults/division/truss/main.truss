@@ -138,9 +138,5 @@ function answer(input: &Slice<UInt8>) -> UInt8
 }
 
 function main() -> UInt8 effects { host_io, write_stdout } {
-    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
-    let input = read_all(owner)
-    let status = answer(&input)
-    release_storage(input)
-    status
+    serve()
 }

@@ -1,0 +1,252 @@
+// Which plugins load at boot, what switching one off or on writes down, and which files are
+// plugins at all.
+
+// Whether one of the fields of a list holds exactly `word`.
+function has(input: &Slice<UInt8>, list: Fields, word: &Slice<UInt8>) -> Bool
+    effects { read(input), read(word) }
+{
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return false }
+        if is(input, it, word) { return true }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// The fields of `xs` that are among `others`, or when `out` is set, that are not: `xs` without
+// the names in `others`.
+function sifted(input: &Slice<UInt8>, xs: Fields, others: Fields, out: Bool) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = xs.at
+    let mutable i: UnsignedWord = 0
+    while i < xs.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if among(input, others, it) != out { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// A plugin file found in a directory, as it stands in the input: the name it goes by, and
+// where it is.
+record Entry {
+    ok: Bool,
+    name: Field,
+    path: Field,
+}
+
+function entry(input: &Slice<UInt8>, at: UnsignedWord) -> Entry
+    effects { read(input) }
+{
+    let name = field(input, at)
+    let path = field(input, name.stop)
+    Entry { ok: name.ok and path.ok, name: name, path: path }
+}
+
+// Whether one of the `n` entries from `at` goes by `name`.
+function named(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord, name: Field) -> Bool
+    effects { read(input) }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = entry(input, cursor)
+        if it.ok == false { return false }
+        if same(input, it.name, name) { return true }
+        cursor = it.path.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether a plugin file loads at boot.
+//
+// Laws: a plugin the user switched off is never loaded, shipped or not; a shipped default steps
+// aside for a file of the same name in a plugin directory (`replaced`); and otherwise it loads:
+// a file in a plugin directory unless it is switched off, a shipped default unless it or the
+// file that replaced it is.
+function loads(disabled: Bool, replaced: Bool) -> Bool
+    ensures (if disabled or replaced { result == false } else { result == true })
+    terminates
+{
+    disabled == false and replaced == false
+}
+
+// What boot loads from the plugin folders, in order: the shipped defaults nobody replaced, then
+// what the plugin directories hold, less everything the user switched off. After how many are
+// shipped and they: how many were found and they, and the names switched off.
+function plan(input: &Slice<UInt8>, shipped_at: UnsignedWord, shipped_n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = shipped_at
+    let mutable i: UnsignedWord = 0
+    while i < shipped_n {
+        let it = entry(input, cursor)
+        if it.ok == false { return }
+        cursor = it.path.stop
+        i = i + 1
+    }
+    let found = field(input, cursor)
+    if found.ok == false { return }
+    let found_n = count(input, found)
+    cursor = found.stop
+    i = 0
+    while i < found_n {
+        let it = entry(input, cursor)
+        if it.ok == false { return }
+        cursor = it.path.stop
+        i = i + 1
+    }
+    let disabled = fields(input, cursor)
+    if disabled.ok == false { return }
+    cursor = shipped_at
+    i = 0
+    while i < shipped_n {
+        let it = entry(input, cursor)
+        if it.ok == false { return }
+        if loads(among(input, disabled, it.name), named(input, found.stop, found_n, it.name)) {
+            put_field(input, it.name.at, it.name.stop)
+            put_field(input, it.path.at, it.path.stop)
+        }
+        cursor = it.path.stop
+        i = i + 1
+    }
+    cursor = found.stop
+    i = 0
+    while i < found_n {
+        let it = entry(input, cursor)
+        if it.ok == false { return }
+        if loads(among(input, disabled, it.name), false) {
+            put_field(input, it.name.at, it.name.stop)
+            put_field(input, it.path.at, it.path.stop)
+        }
+        cursor = it.path.stop
+        i = i + 1
+    }
+}
+
+// The names that are switched off once `name` is unloaded for good: it joins them, once.
+function switched_off(input: &Slice<UInt8>, disabled: Fields, name: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    sifted(input, disabled, Fields { ok: true, n: 0, at: disabled.at, stop: disabled.at }, true)
+    if among(input, disabled, name) == false { put_field(input, name.at, name.stop) }
+}
+
+// The names that are switched off once `name` is loaded for good: every one but it.
+function switched_on(input: &Slice<UInt8>, disabled: Fields, name: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = disabled.at
+    let mutable i: UnsignedWord = 0
+    while i < disabled.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if same(input, it, name) == false { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// Whether a plugin loaded for good is written down to load at every start. A builtin default
+// starts anyway unless it is switched off, so only its being switched on is recorded.
+function remembered(builtin: Bool, default: Bool) -> Bool
+    terminates
+{
+    (builtin and default) == false
+}
+
+// What a session runs on. Unloading either would take the agent's own runtime away mid-call.
+function is_core(input: &Slice<UInt8>, name: Field) -> Bool
+    effects { read(input) }
+{
+    is(input, name, &"pi") or is(input, name, &"cordis")
+}
+
+// Whether a process taking over from another unloads a plugin it has loaded: when the other
+// had not, except what it runs on.
+//
+// Law: a session taking over from one that restarted never unloads what it runs on.
+function unloads(wanted: Bool, core: Bool) -> Bool
+    ensures (if core or wanted { result == false } else { result == true })
+    terminates
+{
+    wanted == false and core == false
+}
+
+function restore_unloads(input: &Slice<UInt8>, loaded: Fields, wanted: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = loaded.at
+    let mutable i: UnsignedWord = 0
+    while i < loaded.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if unloads(among(input, wanted, it), is_core(input, it)) { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// Whether a directory entry is a plugin: a module file, or a folder with an entry file.
+//
+// Law: a file whose name starts with `.` or `_` (`hidden`) is never loaded as a plugin.
+function usable(hidden: Bool, folder: Bool, entry: Bool, module: Bool) -> Bool
+    ensures (if hidden { result == false } else { true })
+    terminates
+{
+    if hidden { return false }
+    if folder { entry } else { module }
+}
+
+// Files whose names start with `.` or `_` are never plugins, nor is one with no name.
+function hidden(input: &Slice<UInt8>, name: Field) -> Bool
+    effects { read(input) }
+{
+    name.stop <= name.at or name.at >= input.len or input[name.at] == '.' or input[name.at] == '_'
+}
+
+function is_module(input: &Slice<UInt8>, name: Field) -> Bool
+    effects { read(input) }
+{
+    ends(input, name.at, name.stop, &".ts") or ends(input, name.at, name.stop, &".mts") or ends(input, name.at, name.stop, &".js") or ends(input, name.at, name.stop, &".mjs")
+}
+
+// A file name without its extension: "bend.js" is "bend". A leading dot is not an extension.
+function stem(input: &Slice<UInt8>, name: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable at = name.stop
+    while at > name.at and at <= input.len {
+        if input[at - 1] == '.' {
+            if at - 1 > name.at { put(input, name.at, at - 1) } else { put(input, name.at, name.stop) }
+            return
+        }
+        at = at - 1
+    }
+    put(input, name.at, name.stop)
+}
+
+// The name a plugin goes by: the first candidate that is a real name.
+function pick_name(input: &Slice<UInt8>, candidates: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = candidates.at
+    let mutable i: UnsignedWord = 0
+    while i < candidates.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if it.stop > it.at and is(input, it, &"apply") == false and is(input, it, &"default") == false {
+            put(input, it.at, it.stop)
+            return
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+}

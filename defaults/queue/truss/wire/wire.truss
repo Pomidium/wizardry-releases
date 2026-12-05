@@ -1,8 +1,9 @@
 // Wire: how the host asks a part written in Truss.
 //
-// What is asked comes on standard input as fields, each its length in bytes in decimal, a newline,
-// and that many bytes; the first field names what is asked. The answer goes to standard output:
-// a text as it is, a list as fields again. The host's side is truss/ask.mjs.
+// What is asked is fields, each its length in bytes in decimal, a newline, and that many bytes;
+// the first field names what is asked. The answer goes to standard output: a text as it is, a
+// list as fields again. `serve` below says how one thing asked follows another. The host's side
+// is truss/ask.mjs.
 //
 // This file and text.truss are shared by every part: `npm run truss` copies truss/wire/ into each
 // part's package as `wire/`. Edit them here, never the copies.
@@ -14,18 +15,19 @@ record Field {
     stop: UnsignedWord,
 }
 
-// Everything on standard input, up to the room `owner` has.
-function read_all(owner: Storage<UInt8>) -> Storage<UInt8>
+// Bytes read from standard input until `owner` holds `size` of them, or the input ends.
+function read_exact(owner: Storage<UInt8>, size: UnsignedWord) -> Storage<UInt8>
     imports F = Files
     effects { host_io }
 {
     let mutable bytes = owner
     let mutable chunk: [UInt8; 16384] = [0; 16384]
-    while bytes.len < bytes.capacity {
-        match F.read_input(&mutable chunk) {
+    while bytes.len < size and bytes.len < bytes.capacity {
+        let want = if size - bytes.len < 16384 { size - bytes.len } else { 16384 }
+        match F.read_input(&mutable chunk[0..want]) {
             Progress(got) => {
                 let mutable i: UnsignedWord = 0
-                while i < got and i < chunk.len and bytes.len < bytes.capacity {
+                while i < got and i < want and bytes.len < bytes.capacity {
                     initialize_next(bytes, chunk[i]);
                     i = i + 1
                 }
@@ -36,6 +38,58 @@ function read_all(owner: Storage<UInt8>) -> Storage<UInt8>
         };
     }
     bytes
+}
+
+// How long the mark is that the host sends with what it asks and gets back after the answer.
+const MARK: UnsignedWord = 16
+
+// What every part's `main` is: answer what is asked, one after another, until the input ends.
+// Each comes as its size in bytes in decimal and a newline, a mark of MARK bytes, and then the
+// fields. After each answer comes one byte that says how it went (0: answered) and the mark
+// again, which is how the host knows the answer is over: the mark is the host's own, new each
+// time, so no answer holds it. A host that asks once sends one and closes the input; one that
+// keeps the program running sends the next when it has the answer.
+function serve() -> UInt8
+    imports F = Files
+    effects { host_io, write_stdout }
+{
+    while true {
+        let mutable size: UnsignedWord = 0
+        let mutable digits: UnsignedWord = 0
+        let mutable one: [UInt8; 1] = [0; 1]
+        let mutable header = true
+        while header {
+            match F.read_input(&mutable one) {
+                Progress(got) => {
+                    if got == 1 {
+                        if one[0] == '\n' { header = false } else if one[0] >= '0' and one[0] <= '9' and digits < 12 {
+                            size = size * 10 + UnsignedWord(one[0] - '0')
+                            digits = digits + 1
+                        } else { return 65 }
+                    }
+                },
+                EndOfInput => { return 0 },
+                Interrupted => {},
+                Failed(_) => { return 74 },
+            };
+        }
+        if digits == 0 or size > ROOM { return 65 }
+        let mark_owner = match allocate<UInt8>(MARK) { Success(o) => o, Error(_) => { return 70 } }
+        let mark = read_exact(mark_owner, MARK)
+        let owner = match allocate<UInt8>(size + 1) { Success(o) => o, Error(_) => { release_storage(mark); return 70 } }
+        let input = read_exact(owner, size)
+        if mark.len < MARK or input.len < size {
+            release_storage(mark)
+            release_storage(input)
+            return 65
+        }
+        let status = answer(&input)
+        write_byte(status)
+        put(&mark, 0, mark.len)
+        release_storage(mark)
+        release_storage(input)
+    }
+    0
 }
 
 // The field that begins at `at`: `input[field.at..field.stop]`, the next one beginning at `stop`.

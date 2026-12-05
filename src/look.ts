@@ -203,9 +203,12 @@ function plain(value: unknown) {
   return undefined
 }
 
+/** A value as text: what is cut short for the title line. */
+const told = (value: unknown) => plain(value) ?? JSON.stringify(value) ?? String(value)
+
 /** On the title line a value is cut to 72 characters; the rest is one ctrl+o away. */
 function brief(value: unknown) {
-  return core.brief(plain(value) ?? JSON.stringify(value) ?? String(value))
+  return core.brief(told(value))
 }
 
 function whole(value: unknown) {
@@ -230,6 +233,8 @@ export function callText(action: Pick<RegisteredAction, 'name' | 'owner' | 'titl
   if (!given.length) return head
   const key = (name: string) => theme.fg('muted', `${name}:`)
   if (expanded) return [head, ...given.map(([name, value]) => `  ${key(name)} ${theme.fg('text', whole(value))}`)].join('\n')
+  // Every value of the call is asked for in one run, not one run each.
+  if (given.length > 1) core.briefAhead(given.map(([, value]) => told(value)))
   return `${head}  ${given.map(([name, value]) => `${key(name)} ${theme.fg('text', brief(value))}`).join(theme.fg('muted', ' · '))}`
 }
 

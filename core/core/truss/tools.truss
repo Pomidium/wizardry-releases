@@ -1,0 +1,182 @@
+// Restarting onto new code, the agent's own tools, rtk, and what the updater said.
+
+function resumes(input: &Slice<UInt8>, arg: Field) -> Bool
+    effects { read(input) }
+{
+    is(input, arg, &"-c") or is(input, arg, &"--continue") or is(input, arg, &"-r") or is(input, arg, &"--resume")
+}
+
+function chooses(input: &Slice<UInt8>, arg: Field) -> Bool
+    effects { read(input) }
+{
+    is(input, arg, &"--session") or is(input, arg, &"--fork") or is(input, arg, &"--session-id")
+}
+
+// Whether an argument goes along to the process taking over. `skip` is set while reading the
+// value of --session, --fork or --session-id.
+//
+// Laws: a session that restarts onto new code never carries -c, --continue, -r or --resume
+// along, and no --session, --fork or --session-id either: the session to open is named outright.
+function carried(skip: Bool, resumes: Bool, chooses: Bool) -> Bool
+    ensures (if skip or resumes or chooses { result == false } else { result == true })
+    terminates
+{
+    skip == false and resumes == false and chooses == false
+}
+
+// How many of the fields of `list` from the `first`th on are the same as `it`.
+function times(input: &Slice<UInt8>, list: Fields, first: UnsignedWord, it: Field) -> UnsignedWord
+    effects { read(input) }
+{
+    let mutable cursor = list.at
+    let mutable found: UnsignedWord = 0
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let other = field(input, cursor)
+        if other.ok == false { return found }
+        if i >= first and same(input, other, it) { found = found + 1 }
+        cursor = other.stop
+        i = i + 1
+    }
+    found
+}
+
+// The Pi arguments for a process taking over from this one: the same options, without the
+// opening messages (they were sent once already: read from the end, each message said takes one
+// argument that is it away), without any `--`, without a choice of session, and with `session`
+// to open instead when there is one.
+function restart_args(input: &Slice<UInt8>, rest: Fields, said: Fields, opens: Bool, session: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable skip = false
+    let mutable cursor = rest.at
+    let mutable i: UnsignedWord = 0
+    while i < rest.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        // It was said already when more of it were said than stand after it.
+        let was_said = times(input, rest, i + 1, it) < times(input, said, 0, it)
+        if was_said == false and is(input, it, &"--") == false {
+            if carried(skip, resumes(input, it), chooses(input, it)) { put_field(input, it.at, it.stop) }
+            skip = skip == false and chooses(input, it)
+        }
+        cursor = it.stop
+        i = i + 1
+    }
+    if opens {
+        put_word(&"--session")
+        put_field(input, session.at, session.stop)
+    }
+}
+
+// Whether an action is put away when the agent drops it.
+//
+// Law: `focus` is never put away, whatever the agent asks to drop: it is the way back.
+function dropped(asked: Bool, is_focus: Bool) -> Bool
+    ensures (if is_focus { result == false } else { result == asked })
+    terminates
+{
+    asked and is_focus == false
+}
+
+// Whether an action stays in front of the agent, given what it drops.
+function stays(input: &Slice<UInt8>, drop: Fields, it: Field) -> Bool
+    effects { read(input) }
+{
+    dropped(among(input, drop, it), is(input, it, &"focus")) == false
+}
+
+// The actions in front of the agent after it drops some and takes some up: the ones that were
+// there and stay, then each one taken up that is not there already.
+function focus_active(input: &Slice<UInt8>, active: Fields, drop: Fields, take: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = active.at
+    let mutable i: UnsignedWord = 0
+    while i < active.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if stays(input, drop, it) { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+    cursor = take.at
+    i = 0
+    while i < take.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        let there = among(input, active, it) and stays(input, drop, it)
+        let taken_before = times(input, Fields { ok: true, n: i, at: take.at, stop: cursor }, 0, it) > 0
+        if there == false and taken_before == false { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// Whether rtk leaves a command alone: asked to, nothing to run, or already an rtk command.
+//
+// Law: `raw: true` runs a command exactly as written.
+function rtk_skips(raw: Bool, nothing: Bool, already: Bool) -> Bool
+    ensures (if raw { result == true } else { true })
+    terminates
+{
+    raw or nothing or already
+}
+
+function rtk_leaves(input: &Slice<UInt8>, raw: Bool, command: Field) -> Bool
+    effects { read(input) }
+{
+    let lo = trim_start(input, command.at, command.stop)
+    let already = begins(input, lo, command.stop, &"rtk") and (lo + 3 >= command.stop or (lo + 3 < input.len and is_space(input[lo + 3])))
+    rtk_skips(raw, lo >= command.stop, already)
+}
+
+// The last thing an update run printed, without its "wizardry: " prefix.
+function update_line(input: &Slice<UInt8>, said: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    // The last line with anything on it.
+    let mutable lo = said.at
+    let mutable hi = said.at
+    let mutable line = said.at
+    let mutable at = said.at
+    while at <= said.stop and at <= input.len {
+        if at == said.stop or at == input.len or input[at] == '\n' {
+            if at > line {
+                lo = line
+                hi = at
+            }
+            line = at + 1
+        }
+        at = at + 1
+    }
+    if hi <= lo { say(&"the update did not say what happened"); return }
+    if begins(input, lo, hi, &"wizardry: ") { put(input, lo + 10, hi) } else { put(input, lo, hi) }
+}
+
+// What the switch for automatic updates does to the `update` plugin, which is the switch itself.
+const LOADS: UInt8 = 0
+const UNLOADS: UInt8 = 1
+const STAYS: UInt8 = 2
+
+function switch_act(on: Bool, loaded: Bool) -> UInt8
+    ensures (if on == loaded { result == 2 } else { if on { result == 0 } else { result == 1 } })
+    terminates
+{
+    if on == loaded { return STAYS }
+    if on { LOADS } else { UNLOADS }
+}
+
+// Whether the `update` plugin is loaded after the switch acted, when loading and unloading do
+// what they say. Nothing calls this: it is here for what Truss proves of it.
+//
+// Law: the switch for automatic updates ends where it was set, wherever it started.
+function settles(on: Bool, loaded: Bool) -> Bool
+    ensures result == on
+    terminates
+{
+    let act = switch_act(on, loaded)
+    if act == LOADS { return true }
+    if act == UNLOADS { return false }
+    loaded
+}

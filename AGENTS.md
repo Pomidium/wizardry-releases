@@ -99,6 +99,7 @@ Read in this order:
 | `core/look/` | What the user sees, in Truss: `truss/` (`calls.truss` how calls and results read, `header.truss` the header's layout and rows, `caps.truss` the cap's frames and colors, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/look` |
 | `core/args/` | The command line, in Truss: `truss/` (`args.truss` how it splits between wizardry and Pi, `said.truss` what is said of it, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/args` |
 | `core/keep/` | Export and delete, in Truss: `truss/` (`paths.truss` what lies inside what, `export.truss` what an export holds and how a conversation reads in it, `delete.truss` what `delete` may remove and when, `asked.truss` their command line, `said.truss` what they say, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/keep` |
+| `core/core/` | The first half of the core's own decisions, in Truss: `truss/` (`plugins.truss` which plugins load at boot, what switching one off or on writes down and which files are plugins, `tools.truss` what a restart carries over, `focus`, rtk and what the updater said, `said.truss` the words about plugins, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/core` |
 | `core/core.mjs` | The compiled Bend, committed. Never edit it; `npm run core` writes it |
 | `src/core.ts` | The only importer of the compiled Bend and of the core's Truss programs: arrays in, arrays out, no decisions |
 | `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Bend answered. Nothing here decides or computes |
@@ -182,7 +183,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line), `core/keep/` (export and delete) and `core/look/` (what the user sees) are done; `bend/core.bend` follows, to `core/core/`. Until a part is moved it stays Bend, and
+The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line), `core/keep/` (export and delete) and `core/look/` (what the user sees) are done, and so is the first half of `bend/core.bend`, in `core/core/`: everything down to the words about plugins. Those defs are still in `core.bend`, where the second half and its proofs lean on them, but the host no longer asks them there: change them in `core/core/truss`. The second half follows, and then `bend/` goes. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/` (its `package.truss` names it and the one
@@ -194,11 +195,20 @@ the rules above hold for it.
   `x86_64-unknown-linux-gnu`); builds are reproducible, and `npm test` fails when a committed
   program is stale (`checkPart` in `test/truss.mjs`). On any other machine there is no program:
   a default stays out of the way (`runs`).
-- **The host asks the program one thing per run** (`program` in `truss/ask.mjs`,
-  `truss/wire/wire.truss`): fields on standard input, each its length in bytes, a newline, the
-  bytes; the first names what is asked. A text is answered as it is, a list as fields. Every
-  program answers `ready` with its name, which is how `runs` knows it works here. A run costs
-  about 1.5 ms, so ask once per event, never per character or per frame.
+- **The host asks the program by a run** (`program` in `truss/ask.mjs`, `serve` in
+  `truss/wire/wire.truss`). What is asked is fields, each its length in bytes, a newline, the
+  bytes; the first names what is asked. In front go the size of the fields and a mark of sixteen
+  random bytes; after the answer come one byte that is 0 when it was answered and the mark again,
+  which is how the host tells one answer from the next. A text is answered as it is, a list as
+  fields. Every program answers `ready` with its name, which is how `runs` knows it works here.
+- **A run costs about 1.5 ms, however many things it is asked** (2,000 questions: 50 ms). So
+  never ask per character or per frame, and where the host knows what it will ask next, ask it
+  `ahead`: `program(...).ahead(questions)` puts them all in one run and keeps the answers
+  (`briefAhead` in `src/look.ts` does it for the values of one call).
+- **A program cannot be kept running and answered from.** That was built and taken out again:
+  Truss holds what `write_byte` wrote until the program exits, so no answer arrives while it
+  waits for the next question (`Files.write_all_output` does write at once, but everything a
+  part says goes through `write_byte`).
 - **The core asks through `kept`.** `program(url, name, { kept: true })` in `src/core.ts`
   remembers an answer for the fields it was given: the core is asked the same things over and
   over while the screen is drawn, and a program answers the same question the same way. Never
@@ -206,15 +216,22 @@ the rules above hold for it.
 - **Of the command line's seven laws** one is a clause Truss proves (`own_theme` in
   `args.truss`); six are tests on generated arguments: they say which arguments come out, in
   which order, and Truss cannot state what a def writes.
+- **Of the 24 root laws about the first half of the core**, 13 are in seven clauses Truss
+  proves, each on the def that decides for one plugin, argument or action (`loads`, `unloads`,
+  `usable`, `carried`, `dropped`, `rtk_skips`, `settles`). The laws were stated of whole lists
+  (no switched-off name in the plan, `focus` in what is active); all 24 are tested that way on
+  generated lists in `test/core.test.mjs`, and eleven only so (what a switch leaves untouched,
+  that a taken action is active, that a clipped value fits).
 - **Of look's thirteen laws** eight are clauses Truss proves (`view` for what a collapsed and
   an expanded result show, `title_kind`, `ink`, `pack`, `cap_moves`); five are tests, three of
   them over every frame there is (the cap keeps its shape, starts plain, the small cap is seven
   wide) and two about a title as it reads.
-- **What a redraw costs** (300 calls and results and the header, `kept` answers): 4 ms, where
-  the compiled Bend took 38 ms, since nothing is asked twice. The first time each is drawn
-  costs a run, about 2 ms a call: a conversation of 300 calls opened again takes 0.6 s to draw
-  where it took 0.06 s. One question per result (`result_view` also says whether there is
-  nothing to show), not two: keep it so.
+- **What a redraw costs** (300 calls and results and the header, `kept` answers): 2.4 ms, where
+  the compiled Bend took 38 ms, since nothing is asked twice. The first time a call is drawn
+  costs two runs, about 3.5 ms: one for its values (`briefAhead`), one for its result
+  (`result_view` also says whether there is nothing to show; keep it one question). A
+  conversation of 300 calls opened again takes 1.1 s to draw where it took 0.06 s: what is left
+  to do is to ask for every call of a session `ahead` when it is opened.
 - **Of export and delete's six laws** five are in three clauses Truss proves: `goes` (nothing
   without --yes, nothing when the export failed), `doomed` (never the user's home, never the
   export) and `old_counts` (the old setup never takes wizardry along). Each is stated on the
