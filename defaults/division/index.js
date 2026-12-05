@@ -225,8 +225,8 @@ export function apply(ctx, config) {
   try { place = process.env[PLACE] ? JSON.parse(process.env[PLACE]) : undefined } catch {}
 
   if (place) {
-    // A part writes only what it was handed. Which paths those are is decided in Bend, where it is
-    // proven that no path is two parts' to write; here the write that is not is refused.
+    // A part writes only what it was handed. Which paths those are is decided in Truss; that no
+    // path is two parts' to write is what a cut is refused for; here the write that is not is refused.
     ctx.on('action/before', (action, params) => {
       if (action.name !== 'write' && action.name !== 'edit') return
       const path = params?.path
@@ -276,7 +276,7 @@ export function apply(ctx, config) {
       words: ['same'],
       async run(args, piCtx) {
         const value = args.trim()
-        // What was asked for is decided in Bend (division.bend).
+        // What was asked for is decided in Truss (agents.truss).
         const asked = core.agentWants(value)
         if (asked === 'Current') {
           keep('model', sessionModel(piCtx))
@@ -298,7 +298,7 @@ export function apply(ctx, config) {
       async run(args, piCtx) {
         const [word = '', ...more] = args.split(/\s+/).filter(Boolean)
         let value = more.join(' ')
-        // What was asked for is decided in Bend, as is what a choice comes to (division.bend).
+        // What was asked for is decided in Truss, as is what a choice comes to (agents.truss).
         const asked = core.wants(word)
         if (asked === 'Show') return piCtx.ui.notify(showing(piCtx), 'info')
         if (asked === 'Unclear') return piCtx.ui.notify('Usage: /division, /division model [provider/id|same], /division thinking [level|same]', 'warning')
@@ -380,7 +380,7 @@ export function apply(ctx, config) {
       }
       if (parts.some((each) => !each.name || !each.task)) return refuse('each part needs a name and a task')
 
-      // Whether the cut is made is decided in Bend (division.bend), and proven (LAWS.bend).
+      // Whether the cut is made is decided in Truss (cut.truss), where what it is refused for is checked.
       const verdict = core.judge(depth, cfg.depth, place?.owns, parts)
       if (verdict !== 'Divide') return refuse(core.why(verdict, depth))
 
@@ -393,7 +393,7 @@ export function apply(ctx, config) {
       const command = String(check ?? '').trim() || (existsSync(join(root, 'PROOF.bend')) ? 'bend PROOF.bend' : '')
       if (!command && named.length) return refuse('there is no PROOF.bend here to check the laws with; make the gate first, or pass `check`')
       // Each part runs on what the user chose with /default-agent, and otherwise on what this agent
-      // is on: which of the two is decided in Bend, where it is proven that a choice always wins.
+      // is on: which of the two is decided in Truss, where it is checked that a choice always wins.
       const chosen = halfArgs(cfg, sessionModel(env.pi), sessionThinking())
       const agent = Array.isArray(cfg.agent) && cfg.agent.length
         ? cfg.agent.map(String)
@@ -428,7 +428,7 @@ export function apply(ctx, config) {
         ? await run(command, [], { cwd: root, env: withBend(), timeoutMs: 10 * 60_000, signal: env.signal, shell: true })
         : { code: 0, out: '', err: '', ms: 0 }
       const said = `${checked.out}\n${checked.err}`.trim()
-      // Whether the parts fit, and what is said of each, is decided in Bend (division.bend).
+      // Whether the parts fit, and what is said of each, is decided in Truss (said.truss).
       const fits = core.fits(checked, said)
       log(root, { event: 'joined', depth, fits, strays, ms: Date.now() - started, parts: parts.map((each, i) => ({ name: each.name, code: results[i].code, failed: results[i].failed, ms: results[i].ms })) })
       return core.joined(Date.now() - started, parts.map((each, i) => core.halfReport(each, results[i])), changed !== undefined, strays, command, fits, checked, said)
