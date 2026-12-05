@@ -1,0 +1,120 @@
+// Rules: which fire on a text, and what the agent is about to do as a text.
+
+// Whether one of the `n` fields from `at` is the same text as `name`.
+function has(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord, name: Field) -> Bool
+    effects { read(input) }
+    ensures if n == 0 { result == false } else { true }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n
+        invariant i <= n
+    {
+        let it = field(input, cursor)
+        if it.ok == false { return false }
+        if same(input, it, name) { return true }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+// Whether one cue hits the text, given as its words.
+function one_hits(input: &Slice<UInt8>, cue: Field, text: &Slice<UInt8>) -> Bool
+    effects { host_io, read(input), read(text) }
+{
+    let owner = match allocate<UInt8>(cue.stop - cue.at + 1) { Success(o) => o, Error(_) => { return false } }
+    let its = words(owner, input, cue.at, cue.stop, true)
+    let hit = cue_hits(&its, text)
+    release_storage(its)
+    hit
+}
+
+// A rule fires when a cue of it hits, unless it fired already: what it says is said once.
+function fires(fired: Bool, hits: Bool) -> Bool
+    ensures if fired { result == false } else { result == hits }
+    terminates
+{
+    hits and fired == false
+}
+
+// The names of the rules that fire, of the `rule_n` that begin at `at`: of each its name, how
+// many cues it has for this state, and the cues. Answers how many fire. With no rules, none does.
+function due_rules(input: &Slice<UInt8>, at: UnsignedWord, rule_n: UnsignedWord, fired_at: UnsignedWord, fired_n: UnsignedWord, text_words: &Slice<UInt8>) -> UnsignedWord
+    effects { host_io, read(input), read(text_words), write_stdout }
+    ensures if rule_n == 0 { result == 0 } else { true }
+{
+    let mutable cursor = at
+    let mutable said: UnsignedWord = 0
+    let mutable rule: UnsignedWord = 0
+    while rule < rule_n
+        invariant said <= rule and rule <= rule_n
+    {
+        let name = field(input, cursor)
+        if name.ok == false { return said }
+        let cue_count = field(input, name.stop)
+        if cue_count.ok == false { return said }
+        let cue_n = count(input, cue_count)
+        cursor = cue_count.stop
+        let mutable hits = false
+        let mutable c: UnsignedWord = 0
+        while c < cue_n
+            invariant said <= rule and rule < rule_n
+        {
+            let it = field(input, cursor)
+            if it.ok == false { return said }
+            if hits == false and one_hits(input, it, text_words) { hits = true }
+            cursor = it.stop
+            c = c + 1
+        }
+        if fires(has(input, fired_at, fired_n, name), hits) {
+            put_field(input, name.at, name.stop)
+            said = said + 1
+        }
+        rule = rule + 1
+    }
+    said
+}
+
+// The rules that fire on a text. After the text: how many fired already and their names, then
+// how many rules, and the rules.
+function due(input: &Slice<UInt8>, text: Field, text_words: &Slice<UInt8>) -> ()
+    effects { host_io, read(input), read(text_words), write_stdout }
+{
+    let fired_count = field(input, text.stop)
+    if fired_count.ok == false { return }
+    let fired_n = count(input, fired_count)
+    let mutable cursor = fired_count.stop
+    let mutable i: UnsignedWord = 0
+    while i < fired_n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        cursor = it.stop
+        i = i + 1
+    }
+    let rule_count = field(input, cursor)
+    if rule_count.ok == false { return }
+    due_rules(input, rule_count.stop, count(input, rule_count), fired_count.stop, fired_n, text_words);
+}
+
+// What the agent is about to do, as a text: the action's name, then the first line of each
+// argument, and of that at most 400 characters. A path or a command is read; the body of a file
+// being written is not, so "write + css" is about where it goes, not what it says.
+function doing(input: &Slice<UInt8>, tool: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, tool.at, tool.stop)
+    let arg_count = field(input, tool.stop)
+    if arg_count.ok == false { return }
+    let n = count(input, arg_count)
+    let mutable cursor = arg_count.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        write_byte(' ')
+        put(input, it.at, take(input, it.at, it.stop, 400, true))
+        cursor = it.stop
+        i = i + 1
+    }
+}

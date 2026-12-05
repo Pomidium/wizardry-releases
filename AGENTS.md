@@ -113,7 +113,7 @@ Read in this order:
 | `defaults/*.js` | The shipped default plugins; `bend.js` is the example of a skill as an action |
 | `defaults/division/` | The division default: `division.bend` (who may write what, whether a cut is made, what each agent is told, whether the parts fit), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which starts the agents |
 | `defaults/defintire/` | The defintire default: `defintire.bend` (what counts as a definition, how a reading becomes a score, when a score is verified, how ratings move, which attempt a climb keeps, and the method), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which runs the commands, asks the judge and starts the agents |
-| `defaults/when/` | The when default: `when.bend` (what a cue hits, which rules fire, what is said and how a rule is written), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which listens to Pi, reads the rules and runs their commands |
+| `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `text.truss` trimming and cutting, `wire.truss` and `main.truss` the crossing from the host), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
 | `defaults/queue/` | The queue default: `queue.bend` (what a task is, their order, whether the next starts now, when the queue is held, how `/queue` reads and what is said), its `LAWS.bend` and `PROOF.bend`, the compiled `core.mjs`, and `index.js`, which listens to Pi, keeps the list in the session and hands the next task over |
 | `defaults/memory/` | The memory plugin, copied in whole from its own repository (see below). Never edit it here |
 | `src/plugins/*.ts` | The builtins; `rtk.ts` is the example of wrapping another plugin's action, `update.ts` of `task/end` and slash commands |
@@ -174,6 +174,38 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 - `test/core.test.mjs` runs each def against the TypeScript it replaced on generated inputs.
   `test/libraries.test.mjs` pins what wizardry counts on Cordis, Pi, pi-tui and jiti to do, since no
   proof reaches them: when one fails after an upgrade, the library changed.
+
+## Truss
+
+The owner's decision of December 2026: what is written in Bend moves to Truss
+(https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
+`defaults/when/` is done and is the pattern for the rest. Until a part is moved it stays Bend, and
+the rules above hold for it.
+
+- **A part is a Truss package** in `<part>/truss/`, built to one program per target in
+  `<part>/bin/<target>/<part>`, committed like `core.mjs` was: an install has no Truss. `npm run
+  truss` checks and builds every part for the three targets Truss has (`aarch64-apple-darwin`,
+  `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`); builds are reproducible, and `npm
+  test` fails when a committed program is stale. On any other machine there is no program: a
+  default stays out of the way (`runs` in its `index.js`).
+- **The host asks the program one thing per run** (`ask` in `defaults/when/index.js`,
+  `wire.truss`): fields on standard input, each its length in bytes, a newline, the bytes; the
+  first names what is asked. A text is answered as it is, a list as fields. A run costs about
+  1.5 ms, so ask once per event, never per character or per frame.
+- **A law is an `ensures` on the def it is about, and `terminates`** where a loop could run on.
+  Truss proves them at every build; there is no separate proof file. What Truss cannot state
+  (that nothing is written to standard output when nothing fired) is a test.
+  A test names the clauses that are laws, so one cannot be dropped quietly.
+- **Text is bytes.** A character is counted as one whatever its length (a byte below 128 or from
+  192 begins one); only ASCII letters are folded. Words of a text are kept lower-cased with a
+  zero byte after each (`words.truss`), which is what makes matching a walk with no allocation.
+- **What bit:** `from` and `to` are keywords; a def that answers nothing is declared `-> ()`;
+  `read_byte` does not build for Linux x86-64, so input is read with `Files.read_input`; an
+  owner (`Storage`) must be released on every path, early returns included; `truss lock
+  --offline --target <t>` once per target before the first build.
+- Truss on this machine: `tools/install-truss.sh <dir>` from a checkout of its repository
+  (needs Rust; about ten minutes), then `<dir>/bin` on PATH. The tests look on PATH and in
+  `~/.truss/bin`.
 
 ## Intrinsic and default plugins
 
@@ -263,8 +295,8 @@ commit `core.mjs` with it. Its proofs import wizardry's own (`../../PROOF.bend`)
 
 ### The when default
 
-`defaults/when/` is built here like division: edit `when.bend`, run `npm run core`, commit
-`core.mjs` with it.
+`defaults/when/` is the first part written in Truss (see "Truss" below): edit `truss/*.truss`,
+run `npm run truss`, commit `bin/` with it.
 
 - **It reaches the agent other than through an action, by the owner's request**: it listens to
   Pi's `before_agent_start`, `message_end`, `tool_call` and `tool_result` (hooked as memory hooks
@@ -273,7 +305,7 @@ commit `core.mjs` with it. Its proofs import wizardry's own (`../../PROOF.bend`)
   `mind`, or anything else that is there when no rule applies (`nothing_fired_nothing_said`).
 - A rule is `{name, when: {asked, thinking, doing, seen}, then, run?}` in
   `$WIZARDRY_HOME/when/rules.json`, read again when the file changes. Whether one fires is word
-  matching in Bend (`cue_hits`); the model's part is writing good cues, once. In a cue `+` asks
+  matching in Truss (`cue_hits`); the model's part is writing good cues, once. In a cue `+` asks
   for every phrase anywhere and `~` for phrases close together (`near`, 8 words): that is what
   makes a `thinking` cue usable, since a lone common word fires on any thought.
 - Where it is said: `asked` as a message beside the user's, `doing` by blocking that call once
@@ -281,7 +313,7 @@ commit `core.mjs` with it. Its proofs import wizardry's own (`../../PROOF.bend`)
   `thinking` and `seen` as text added to a tool result.
 - A rule that fired writes a `when:fired` entry to the session; a resumed session or a branch
   reads them back, and a compaction clears them, since what was said is gone.
-- How rules are written is the rule `teach` in `when.bend`, fired by words like "whenever" and
+- How rules are written is the rule `teach` in `truss/said.truss`, fired by words like "whenever" and
   "from now on". An agent deployed on a part (`WIZARDRY_DIVISION`) is not taught.
 - Texts are cut to 50000 characters before they are read for cues, and of an action's arguments
   only the first line of each is read (`doing`).

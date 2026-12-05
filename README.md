@@ -280,9 +280,12 @@ A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
   if it has one, is put in front of the agent at that moment, once per session. Until then a rule
   costs nothing: it is not in the prompt, there is no action for it in the tool list, and no
   model is asked whether it applies. Even how to write a rule reaches the agent only when you
-  sound like you are stating one. `/when` lists the rules; edit the file to change them. It is
-  proven ([`defaults/when/LAWS.bend`](defaults/when/LAWS.bend)) that when nothing fires nothing
-  is said, and that a rule fires once.
+  sound like you are stating one. `/when` lists the rules; edit the file to change them. Its
+  decisions are written in [Truss](https://github.com/finiteloop/truss)
+  ([`defaults/when/truss`](defaults/when/truss)), which checks as it builds that an empty cue
+  hits nothing, that with no rules none fires, that a rule fires once, and that every search of
+  a text ends. Truss builds for Apple-silicon Macs and for Linux on ARM64 and x86-64; on another
+  machine `when` stays out of the way.
 
 - `queue`, tasks that wait their turn: when the agent is completely done with a task, the first
   one waiting is handed to it as the next message, at once, and so on until nothing waits.

@@ -1,0 +1,194 @@
+// Cues: whether a cue hits a text. Both are given as their words (words.truss).
+//
+// A cue is a phrase, or phrases joined by `+` or `~`. A phrase hits when its words stand next to
+// each other in the text. Phrases joined by `~` hit when they stand close to each other, in any
+// order: all of them begin within NEAR words in a row. A cue hits when every part between its `+`
+// does, anywhere. A word ending in `*` stands for every word that starts with it.
+// "landing page", "write + html", "component*", "build* ~ ui".
+
+// How many words in a row count as close: "build a small page for the ui" is, a paragraph is not.
+const NEAR: UnsignedWord = 8
+
+// Where the word after the one at `at` begins.
+function next_word(buf: &Slice<UInt8>, at: UnsignedWord) -> UnsignedWord
+    effects { read(buf) }
+    ensures result <= buf.len and (if at < buf.len { result > at } else { true })
+    terminates
+{
+    if at >= buf.len { return buf.len }
+    let mutable end = at
+    while end < buf.len and buf[end] != 0
+        invariant at <= end and end <= buf.len
+        decreases to_natural(buf.len) - to_natural(end)
+    { end = end + 1 }
+    if end < buf.len { end + 1 } else { end }
+}
+
+// Whether the word at `at` is the one character `mark`.
+function is_mark(buf: &Slice<UInt8>, at: UnsignedWord, mark: UInt8) -> Bool
+    effects { read(buf) }
+    terminates
+{
+    at < buf.len and at + 1 < buf.len and buf[at] == mark and buf[at + 1] == 0
+}
+
+// Whether a word of a cue stands for a word of the text. One that begins with `*` stands for
+// nothing: it would stand for everything.
+function names(cue: &Slice<UInt8>, word: UnsignedWord, text: &Slice<UInt8>, token: UnsignedWord) -> Bool
+    effects { read(cue), read(text) }
+    terminates
+{
+    if word >= cue.len or token >= text.len { return false }
+    if cue[word] == '*' or cue[word] == 0 { return false }
+    let mutable c = word
+    let mutable t = token
+    while c < cue.len and t < text.len
+        invariant c <= cue.len and t <= text.len
+        decreases to_natural(cue.len) - to_natural(c)
+    {
+        if cue[c] == '*' { return true }
+        if cue[c] == 0 { return text[t] == 0 }
+        if cue[c] != text[t] { return false }
+        c = c + 1
+        t = t + 1
+    }
+    false
+}
+
+// Whether the text, from the word at `token`, starts with the phrase `cue[lo..hi]`.
+function starts(cue: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, text: &Slice<UInt8>, token: UnsignedWord) -> Bool
+    effects { read(cue), read(text) }
+    terminates
+{
+    let mutable word = lo
+    let mutable t = token
+    while word < hi and word < cue.len
+        decreases to_natural(cue.len) - to_natural(word)
+    {
+        if names(cue, word, text, t) == false { return false }
+        word = next_word(cue, word)
+        t = next_word(text, t)
+    }
+    true
+}
+
+// Whether the phrase begins at one of the NEAR words of the text from the one at `token`.
+function within(cue: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, text: &Slice<UInt8>, token: UnsignedWord) -> Bool
+    effects { read(cue), read(text) }
+    terminates
+{
+    let mutable t = token
+    let mutable left = NEAR
+    while left > 0 and t < text.len
+        decreases to_natural(left)
+    {
+        if starts(cue, lo, hi, text, t) { return true }
+        t = next_word(text, t)
+        left = left - 1
+    }
+    false
+}
+
+// Where the phrase that begins at `from` ends: at the next `~`, or at `to`.
+function phrase_end(cue: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> UnsignedWord
+    effects { read(cue) }
+    ensures result >= lo
+    terminates
+{
+    let mutable at = lo
+    while at < hi and at < cue.len and is_mark(cue, at, '~') == false
+        invariant at >= lo
+        decreases to_natural(cue.len) - to_natural(at)
+    { at = next_word(cue, at) }
+    at
+}
+
+// How many phrases of the part `cue[lo..hi]` have words in them.
+function phrases(cue: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> UnsignedWord
+    effects { read(cue) }
+    terminates
+{
+    let mutable count: UnsignedWord = 0
+    let mutable at = lo
+    while at < hi and at < cue.len
+        invariant count <= at
+        decreases to_natural(cue.len) - to_natural(at)
+    {
+        let end = phrase_end(cue, at, hi)
+        if end > at { count = count + 1 }
+        at = if end < cue.len { next_word(cue, end) } else { end }
+    }
+    count
+}
+
+// Whether every phrase of the part begins within NEAR words of the text from the one at `token`.
+function all_within(cue: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, text: &Slice<UInt8>, token: UnsignedWord) -> Bool
+    effects { read(cue), read(text) }
+    terminates
+{
+    let mutable at = lo
+    while at < hi and at < cue.len
+        decreases to_natural(cue.len) - to_natural(at)
+    {
+        let end = phrase_end(cue, at, hi)
+        if end > at and within(cue, at, end, text, token) == false { return false }
+        at = if end < cue.len { next_word(cue, end) } else { end }
+    }
+    true
+}
+
+// Whether a part of a cue hits: its one phrase stands in the text, or its several stand close
+// to each other. A part with no words in it hits nothing.
+function part_hits(cue: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, text: &Slice<UInt8>) -> Bool
+    effects { read(cue), read(text) }
+    ensures if lo >= hi { result == false } else { true }
+    terminates
+{
+    if lo >= hi { return false }
+    if phrases(cue, lo, hi) == 0 { return false }
+    let mutable token: UnsignedWord = 0
+    while token < text.len
+        decreases to_natural(text.len) - to_natural(token)
+    {
+        if all_within(cue, lo, hi, text, token) { return true }
+        token = next_word(text, token)
+    }
+    false
+}
+
+// Where the part that begins at `from` ends: at the next `+`, or at the end of the cue.
+function part_end(cue: &Slice<UInt8>, lo: UnsignedWord) -> UnsignedWord
+    effects { read(cue) }
+    ensures result >= lo
+    terminates
+{
+    let mutable at = lo
+    while at < cue.len and is_mark(cue, at, '+') == false
+        invariant at >= lo
+        decreases to_natural(cue.len) - to_natural(at)
+    { at = next_word(cue, at) }
+    at
+}
+
+// Whether a cue hits a text. A cue with no words in it hits nothing, so an empty cue can never
+// fire a rule on everything.
+function cue_hits(cue: &Slice<UInt8>, text: &Slice<UInt8>) -> Bool
+    effects { read(cue), read(text) }
+    ensures if cue.len == 0 { result == false } else { true }
+    terminates
+{
+    let mutable some = false
+    let mutable at: UnsignedWord = 0
+    while at < cue.len
+        invariant if some { cue.len > 0 } else { true }
+        decreases to_natural(cue.len) - to_natural(at)
+    {
+        let end = part_end(cue, at)
+        if end > at {
+            if part_hits(cue, at, end, text) == false { return false }
+            some = true
+        }
+        at = if end < cue.len { next_word(cue, end) } else { end }
+    }
+    some
+}

@@ -1,0 +1,132 @@
+// What is said: to the agent when a rule fires, and to the user by `/when`.
+
+// One rule that fired: what it says, then what its command printed.
+function note(input: &Slice<UInt8>, name: Field, then: Field, out: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"[when: ")
+    put(input, name.at, name.stop)
+    say(&"] ")
+    let lo = trim_start(input, then.at, then.stop)
+    put(input, lo, trim_stop(input, lo, then.stop))
+    let from_out = trim_start(input, out.at, out.stop)
+    let to_out = trim_stop(input, from_out, out.stop)
+    if to_out > from_out {
+        write_byte('\n')
+        put_clipped(input, from_out, to_out, 2000)
+    }
+}
+
+// Rules that fired, as they reach the agent: the `n` fields from `at`, a line each. Nothing
+// fired, nothing said.
+function told(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if i > 0 { write_byte('\n') }
+        put(input, it.at, it.stop)
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// A call a rule applied to is not run: the rule reaches the agent before the thing is done.
+function held(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"Not run yet: a standing rule of the user's applies to this first.\n")
+    told(input, at, n)
+    say(&"\nMake the call again with that in mind.")
+}
+
+function also_held() -> ()
+    effects { write_stdout }
+{
+    say(&"Not run: held with another call of this step, which a standing rule applied to. Read that one, then call again.")
+}
+
+// How rules are made is itself a rule: it reaches the agent only when the user sounds like they
+// are stating one, so the agent carries no action and no instructions for it until then.
+function teach_name() -> ()
+    effects { write_stdout }
+{
+    say(&"when")
+}
+
+function cue(text: &Slice<UInt8>) -> ()
+    effects { read(text), write_stdout }
+{
+    put_field(text, 0, text.len)
+}
+
+function teach_cues() -> ()
+    effects { write_stdout }
+{
+    cue(&"every time")
+    cue(&"everytime")
+    cue(&"each time")
+    cue(&"any time")
+    cue(&"anytime")
+    cue(&"whenever")
+    cue(&"from now on")
+    cue(&"always")
+    cue(&"when you")
+    cue(&"if you")
+    cue(&"remember")
+    cue(&"prefer*")
+    cue(&"rule*")
+}
+
+function teach(input: &Slice<UInt8>, file: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"If the user is stating a standing preference (\"whenever X, do Y\"), keep it as a rule in ")
+    put(input, file.at, file.stop)
+    say(&", a JSON list you edit with write/edit; it holds from the next step, in every session. A rule:\n")
+    say(&"{\"name\": \"blue-ui\", \"when\": {\"asked\": [\"ui\", \"website\", \"landing page\", \"component*\"], ")
+    say(&"\"thinking\": [\"build* ~ ui\", \"design* ~ page\"], \"doing\": [\"write + html\", \"write + css\", \"edit + tsx\"]}, ")
+    say(&"\"then\": \"Make the UI blue.\", \"run\": \"\"}\n")
+    say(&"`when` holds cues per state: asked (the user's message), thinking (your own reasoning and replies), ")
+    say(&"doing (an action's name and the first line of each argument, before it runs), seen (an action's result). A cue is a phrase of whole words, ")
+    say(&"case ignored; `+` joins phrases that must all occur; `~` joins phrases that must occur within 8 words of each other, in any order; ")
+    say(&"a final `*` matches any ending. Any cue hitting fires the rule, ")
+    say(&"once per session: `then` is shown to you at that moment and at no other, with the output of the shell command `run` if set. ")
+    say(&"Choose cues wide enough to catch the situation however it is worded, and few states. Give every rule `thinking` cues, ")
+    say(&"written for how you would word the situation to yourself: a bare common word fires on anything, so pair words with `~`. ")
+    say(&"Do not keep the preference anywhere else. If the user is not stating one, ignore this.")
+}
+
+function listed_one(input: &Slice<UInt8>, name: Field, then: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, name.at, name.stop)
+    say(&": ")
+    let lo = trim_start(input, then.at, then.stop)
+    put_clipped(input, lo, trim_stop(input, lo, then.stop), 80)
+}
+
+// What `/when` shows: the file, the `n` lines from `at`, and what is wrong with the file if anything.
+function listed(input: &Slice<UInt8>, file: Field, at: UnsignedWord, n: UnsignedWord, problem: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if problem.stop > problem.at {
+        put(input, file.at, file.stop)
+        say(&" cannot be read as a list of rules: ")
+        put(input, problem.at, problem.stop)
+        return
+    }
+    if n == 0 {
+        say(&"No rules yet. Tell the agent a preference (\"whenever you make a UI, make it blue\"), or edit ")
+        put(input, file.at, file.stop)
+        say(&".")
+        return
+    }
+    told(input, at, n)
+    say(&"\n(")
+    put(input, file.at, file.stop)
+    say(&")")
+}

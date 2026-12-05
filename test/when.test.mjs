@@ -1,38 +1,43 @@
 // The when default: if-then rules that cost nothing until they fire.
 //
-// Its laws (defaults/when/LAWS.bend) are proven for every input. These tests cover what the laws
-// do not say: that the compiled Bend is the one in the repo, that cues read as documented, and
-// that what fires reaches the agent in the right place, once, and otherwise not at all.
+// What must hold for every input is checked by Truss as it builds (the `ensures` and `terminates`
+// in defaults/when/truss). These tests cover what that does not say: that the program in the repo
+// is the one the source builds to, that cues read as documented, and that what fires reaches the
+// agent in the right place, once, and otherwise not at all.
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { boot as bootWizardry } from '../dist/index.js'
-import { core } from '../defaults/when/index.js'
+import { core, runs } from '../defaults/when/index.js'
 
 const WHEN = fileURLToPath(new URL('../defaults/when', import.meta.url))
 const find = (name, extra) => [...(process.env.PATH ?? '').split(':'), extra].map((dir) => join(dir, name)).find((file) => existsSync(file))
-const BEND = find('bend', join(homedir(), '.bend', 'bin'))
-const LEAN = find('lean', join(homedir(), '.elan', 'bin'))
+const TRUSS = find('truss', join(homedir(), '.truss', 'bin'))
+const TARGETS = ['aarch64-apple-darwin', 'aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
+const here = !runs && 'Truss builds no program for this machine'
 
-test('when: the proofs check, and the compiled Bend in the repo is what the source compiles to', { skip: !BEND && 'bend is not installed' }, () => {
-  const env = { ...process.env, BEND_NO_TELEMETRY: '1', PATH: `${LEAN ? join(LEAN, '..') : ''}:${process.env.PATH}` }
-  const proof = spawnSync(BEND, ['PROOF.bend', ...(LEAN ? ['--verdict'] : [])], { cwd: WHEN, encoding: 'utf8', env })
-  assert.match(proof.stdout + proof.stderr, /ALL PROOFS CHECK/)
-  const laws = [...readFileSync(join(WHEN, 'LAWS.bend'), 'utf8').matchAll(/^law (\w+):/gm)].map((match) => match[1])
-  const proofs = [...readFileSync(join(WHEN, 'PROOF.bend'), 'utf8').matchAll(/^def Laws\.(\w+)\(/gm)].map((match) => match[1])
-  assert.deepEqual([...proofs].sort(), [...laws].sort())
-  assert.equal(laws.length, 5)
-  const out = join(mkdtempSync(join(tmpdir(), 'wizardry-when-core-')), 'core.mjs')
-  execFileSync(BEND, ['when.bend', '-o', out], { cwd: WHEN, env })
-  assert.equal(readFileSync(join(WHEN, 'core.mjs'), 'utf8'), readFileSync(out, 'utf8'), 'defaults/when/core.mjs is stale: run `npm run core`')
+test('when: Truss accepts the source, and the programs in the repo are what it builds to', { skip: !TRUSS && 'truss is not installed' }, () => {
+  const checked = spawnSync(TRUSS, ['check', 'truss', '--locked'], { cwd: WHEN, encoding: 'utf8' })
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr)
+  const source = readdirSync(join(WHEN, 'truss')).filter((file) => file.endsWith('.truss')).map((file) => readFileSync(join(WHEN, 'truss', file), 'utf8')).join('\n')
+  // The laws: each is a clause Truss proved, and stays one.
+  for (const law of ['ensures if cue.len == 0 { result == false }', 'ensures if rule_n == 0 { result == 0 }', 'ensures if fired { result == false }', 'ensures if n == 0 { result == false }'])
+    assert.ok(source.includes(law), `the law "${law}" is gone`)
+  const dir = mkdtempSync(join(tmpdir(), 'wizardry-when-truss-'))
+  for (const target of TARGETS) {
+    const out = join(dir, target)
+    const built = spawnSync(TRUSS, ['build', 'truss', '--target', target, '--offline', '--locked', '-o', out], { cwd: WHEN, encoding: 'utf8' })
+    assert.equal(built.status, 0, built.stdout + built.stderr)
+    assert.ok(readFileSync(join(WHEN, 'bin', target, 'when')).equals(readFileSync(out)), `defaults/when/bin/${target}/when is stale: run \`npm run truss\``)
+  }
 })
 
-test('when: a cue is whole words, phrases joined by +, and a final * for any ending', () => {
+test('when: a cue is whole words, phrases joined by +, and a final * for any ending', { skip: here }, () => {
   const cases = [
     ['ui', 'make a UI please', true], ['ui', 'build a quick guide', false],
     ['landing page', 'a Landing-Page, now', true], ['landing page', 'a page for landing', false],
@@ -55,7 +60,12 @@ test('when: a cue is whole words, phrases joined by +, and a final * for any end
   assert.deepEqual(core.due(rules, 'asked', [], 'a ui'), ['a', 'b'])
   assert.deepEqual(core.due(rules, 'asked', ['a'], 'a ui'), ['b'])
   assert.deepEqual(core.due(rules, 'thinking', [], 'a ui'), [])
-  assert.equal(core.told([]), '')
+  assert.equal(core.told([]), '', 'nothing fired, nothing said')
+  assert.deepEqual(core.due([], 'asked', [], 'a ui'), [], 'no rules, none fires')
+  assert.deepEqual(core.due([{ name: 'a', when: { asked: ['ui'] } }, { name: 'a b\nc', when: { asked: ['ui'] } }], 'asked', ['a'], 'a ui'), ['a b\nc'], 'a name is kept as it is')
+  assert.equal(core.hits('école ~ naïve', 'une École très naïve'), false, 'only ASCII letters are folded')
+  assert.equal(core.hits('École ~ naïve', 'une École très naïve'), true)
+  assert.equal(core.note('n', ' then\n', ` ${'é'.repeat(2001)} `), `[when: n] then\n${'é'.repeat(1999)}…`, 'what a command printed is cut by characters')
   assert.equal(core.doing('write', ['/a/b.css', 'body {}\n/* html */']), 'write /a/b.css body {}', 'past its first line, a file\'s content is not read for cues')
 })
 
@@ -77,7 +87,7 @@ async function session(rules) {
 
 const BLUE = { name: 'blue-ui', when: { asked: ['ui', 'landing page'], doing: ['write + html', 'write + css'], thinking: ['stylesheet'], seen: ['tailwind'] }, then: 'Make the UI blue.' }
 
-test('when: with nothing to say, nothing reaches the agent', async () => {
+test('when: with nothing to say, nothing reaches the agent', { skip: here }, async () => {
   const { call } = await session([BLUE])
   assert.equal(await call('before_agent_start', { prompt: 'fix the parser bug in src/parse.rs' }), undefined)
   assert.equal(await call('message_end', { message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'the lexer is off by one' }] } }), undefined)
@@ -87,7 +97,7 @@ test('when: with nothing to say, nothing reaches the agent', async () => {
   assert.equal(await empty.call('before_agent_start', { prompt: 'make a ui' }), undefined)
 })
 
-test('when: a rule is said where the agent is, once', async () => {
+test('when: a rule is said where the agent is, once', { skip: here }, async () => {
   const asked = await session([BLUE])
   const first = await asked.call('before_agent_start', { prompt: 'build me a landing page' })
   assert.deepEqual(first, { message: { customType: 'when', content: '[when: blue-ui] Make the UI blue.', display: true } })
@@ -128,7 +138,7 @@ test('when: a rule is said where the agent is, once', async () => {
   assert.equal((await seen.call('tool_result', { content: [{ type: 'text', text: 'deps: tailwind 4' }] })).content[1].text, '[when: blue-ui] Make the UI blue.')
 })
 
-test('when: a rule can run a command, is read again when the file changes, and how to write one is itself a rule', async () => {
+test('when: a rule can run a command, is read again when the file changes, and how to write one is itself a rule', { skip: here }, async () => {
   const { call, file, plugins, on } = await session([{ name: 'branch', when: { asked: ['commit'] }, then: 'Branch:', run: 'echo main' }])
   assert.equal((await call('before_agent_start', { prompt: 'commit this' })).message.content, '[when: branch] Branch:\nmain')
   writeFileSync(file, JSON.stringify([{ name: 'tabs', when: { asked: ['python'] }, then: 'Use tabs.' }, { then: 'no name' }, 7]))

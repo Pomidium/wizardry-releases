@@ -1,0 +1,59 @@
+// Text helpers. A character is counted as one, whatever its length in bytes.
+
+function is_space(byte: UInt8) -> Bool
+    terminates
+{
+    byte == 32 or (byte >= 9 and byte <= 13)
+}
+
+// Where `bytes[lo..hi]` begins once the space in front of it is gone.
+function trim_start(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> UnsignedWord
+    effects { read(bytes) }
+{
+    let mutable at = lo
+    while at < hi and at < bytes.len and is_space(bytes[at]) { at = at + 1 }
+    at
+}
+
+// Where it ends once the space behind it is gone.
+function trim_stop(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> UnsignedWord
+    effects { read(bytes) }
+{
+    let mutable at = if hi < bytes.len { hi } else { bytes.len }
+    while at > lo and is_space(bytes[at - 1]) { at = at - 1 }
+    at
+}
+
+// Where the first `n` characters of `bytes[lo..hi]` end, and no further than its first line
+// when `line` is set.
+function take(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, n: UnsignedWord, line: Bool) -> UnsignedWord
+    effects { read(bytes) }
+{
+    let mutable at = lo
+    let mutable seen: UnsignedWord = 0
+    while at < hi and at < bytes.len {
+        let byte = bytes[at]
+        if line and byte == '\n' { return at }
+        if byte < 128 or byte >= 192 {
+            if seen == n { return at }
+            seen = seen + 1
+        }
+        at = at + 1
+    }
+    at
+}
+
+// `bytes[lo..hi]` cut to `n` characters, the last one an ellipsis when something was cut.
+function put_clipped(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(bytes), write_stdout }
+{
+    if take(bytes, lo, hi, n, false) >= hi {
+        put(bytes, lo, hi)
+        return
+    }
+    if n == 0 { return }
+    put(bytes, lo, take(bytes, lo, hi, n - 1, false))
+    write_byte(226)
+    write_byte(128)
+    write_byte(166)
+}

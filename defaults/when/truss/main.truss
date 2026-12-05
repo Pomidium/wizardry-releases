@@ -1,0 +1,96 @@
+// when: rules of the form "when the agent is in this state, then this reaches it".
+//
+// A rule costs nothing until it fires. Whether one fires is decided here, on the words of what the
+// agent was just asked, thought, is about to do or has just seen: no model is asked and nothing is
+// kept in the standing prompt. What fires is said once, in the conversation, where it is needed.
+//
+// The host (../index.js) asks one thing per run; wire.truss says how.
+
+const ROOM: UnsignedWord = 4194304
+
+function is(input: &Slice<UInt8>, it: Field, name: &Slice<UInt8>) -> Bool
+    effects { read(input), read(name) }
+{
+    if it.stop - it.at != name.len { return false }
+    let mutable i: UnsignedWord = 0
+    while i < name.len and it.at + i < input.len {
+        if input[it.at + i] != name[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+// Whether the cue hits the text.
+function hits(input: &Slice<UInt8>, cue: Field, text: Field) -> Bool
+    effects { host_io, read(input) }
+{
+    let owner = match allocate<UInt8>(text.stop - text.at + 1) { Success(o) => o, Error(_) => { return false } }
+    let its = words(owner, input, text.at, text.stop, false)
+    let hit = one_hits(input, cue, &its)
+    release_storage(its)
+    hit
+}
+
+function due_on(input: &Slice<UInt8>, text: Field) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    let owner = match allocate<UInt8>(text.stop - text.at + 1) { Success(o) => o, Error(_) => { return } }
+    let its = words(owner, input, text.at, text.stop, false)
+    due(input, text, &its)
+    release_storage(its)
+}
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"also_held") { also_held(); return 0 }
+    if is(input, op, &"teach_name") { teach_name(); return 0 }
+    if is(input, op, &"teach_cues") { teach_cues(); return 0 }
+    let a = field(input, op.stop)
+    if a.ok == false { return 64 }
+    if is(input, op, &"due") { due_on(input, a); return 0 }
+    if is(input, op, &"doing") { doing(input, a); return 0 }
+    if is(input, op, &"teach") { teach(input, a); return 0 }
+    if is(input, op, &"told") { told(input, a.stop, count(input, a)); return 0 }
+    if is(input, op, &"held") { held(input, a.stop, count(input, a)); return 0 }
+    let b = field(input, a.stop)
+    if b.ok == false { return 64 }
+    if is(input, op, &"hits") {
+        write_byte(if hits(input, a, b) { '1' } else { '0' })
+        return 0
+    }
+    if is(input, op, &"listed_one") { listed_one(input, a, b); return 0 }
+    if is(input, op, &"note") {
+        let c = field(input, b.stop)
+        if c.ok == false { return 64 }
+        note(input, a, b, c)
+        return 0
+    }
+    if is(input, op, &"listed") {
+        // The file, how many lines, the lines, and the problem.
+        let n = count(input, b)
+        let mutable cursor = b.stop
+        let mutable i: UnsignedWord = 0
+        while i < n {
+            let it = field(input, cursor)
+            if it.ok == false { return 64 }
+            cursor = it.stop
+            i = i + 1
+        }
+        let problem = field(input, cursor)
+        if problem.ok == false { return 64 }
+        listed(input, a, b.stop, n, problem)
+        return 0
+    }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}

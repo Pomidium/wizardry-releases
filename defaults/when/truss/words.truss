@@ -1,0 +1,43 @@
+// Words: a text as its words, in lower case, each ended by a zero byte.
+//
+// "src/App.tsx" is  src\0app\0tsx\0 . A byte of 128 or more is part of a word, so a character
+// outside ASCII is one whatever its length. In a cue `*`, `+` and `~` are too: they are its syntax.
+
+function is_word(byte: UInt8, cue: Bool) -> Bool
+    ensures if byte == 0 { result == false } else { true }
+    terminates
+{
+    if byte >= 'a' and byte <= 'z' { return true }
+    if byte >= 'A' and byte <= 'Z' { return true }
+    if byte >= '0' and byte <= '9' { return true }
+    if byte >= 128 { return true }
+    cue and (byte == '*' or byte == '+' or byte == '~')
+}
+
+function lower(byte: UInt8) -> UInt8
+    terminates
+{
+    if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte }
+}
+
+// The words of `text[lo..hi]`, appended to `owner`. Needs room for one byte more than it reads.
+function words(owner: Storage<UInt8>, text: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, cue: Bool) -> Storage<UInt8>
+    effects { read(text) }
+{
+    let mutable out = owner
+    let mutable at = lo
+    let mutable open = false
+    while at < hi and at < text.len {
+        let byte = text[at]
+        if is_word(byte, cue) {
+            initialize_next(out, lower(byte));
+            open = true
+        } else if open {
+            initialize_next(out, 0);
+            open = false
+        }
+        at = at + 1
+    }
+    if open { initialize_next(out, 0); }
+    out
+}
