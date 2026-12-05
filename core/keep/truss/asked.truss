@@ -1,0 +1,112 @@
+// The command line of export and delete.
+
+function is_option(input: &Slice<UInt8>, it: Field) -> Bool
+    effects { read(input) }
+{
+    it.stop > it.at and it.at < input.len and input[it.at] == '-'
+}
+
+// What was asked, read off the arguments: how many are neither options nor the value of --to,
+// and the first of those; whether there is an option at all, and one that delete does not take.
+record Asked {
+    ok: Bool,
+    words: UnsignedWord,
+    first: Field,
+    options: Bool,
+    strange: Bool,
+}
+
+function asked(input: &Slice<UInt8>, argv: Fields) -> Asked
+    effects { read(input) }
+{
+    let mutable words: UnsignedWord = 0
+    let mutable first = Field { ok: true, at: argv.at, stop: argv.at }
+    let mutable options = false
+    let mutable strange = false
+    let mutable value = false
+    let mutable cursor = argv.at
+    let mutable i: UnsignedWord = 0
+    while i < argv.n {
+        let it = field(input, cursor)
+        if it.ok == false { return Asked { ok: false, words: 0, first: first, options: false, strange: false } }
+        let option = is_option(input, it)
+        if option {
+            options = true
+            if is(input, it, &"--yes") == false and is(input, it, &"-y") == false and is(input, it, &"--no-export") == false and is(input, it, &"--to") == false {
+                strange = true
+            }
+        }
+        if value == false and option == false {
+            if words == 0 { first = it }
+            words = words + 1
+        }
+        value = value == false and is(input, it, &"--to")
+        cursor = it.stop
+        i = i + 1
+    }
+    Asked { ok: true, words: words, first: first, options: options, strange: strange }
+}
+
+// `wizardry export [folder]`: the folder asked for (nothing for none), as a list of one; an
+// empty list when what was asked is unclear.
+function export_asked(input: &Slice<UInt8>, argv: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let it = asked(input, argv)
+    if it.ok == false or it.options or it.words >= 2 { return }
+    if it.words == 0 { put_word(&"") } else { put_field(input, it.first.at, it.first.stop) }
+}
+
+// Whether a list holds exactly `word`.
+function has(input: &Slice<UInt8>, list: Fields, word: &Slice<UInt8>) -> Bool
+    effects { read(input), read(word) }
+{
+    let mutable cursor = list.at
+    let mutable i: UnsignedWord = 0
+    while i < list.n {
+        let it = field(input, cursor)
+        if it.ok == false { return false }
+        if is(input, it, word) { return true }
+        cursor = it.stop
+        i = i + 1
+    }
+    false
+}
+
+function put_flag(value: Bool) -> ()
+    effects { write_stdout }
+{
+    if value { put_word(&"1") } else { put_word(&"0") }
+}
+
+// What `wizardry delete` was asked, as a list: what to delete, whether to go ahead, whether the
+// export is waived, where the export goes, and whether all of that was clear.
+function delete_asked(input: &Slice<UInt8>, argv: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let it = asked(input, argv)
+    if it.ok == false { return }
+    if it.words == 0 { put_word(&"") } else { put_field(input, it.first.at, it.first.stop) }
+    put_flag(has(input, argv, &"--yes") or has(input, argv, &"-y"))
+    put_flag(has(input, argv, &"--no-export"))
+    // What follows the first --to, or nothing.
+    let mutable cursor = argv.at
+    let mutable i: UnsignedWord = 0
+    let mutable found = false
+    let mutable export_to = Field { ok: true, at: argv.at, stop: argv.at }
+    while i < argv.n and found == false {
+        let arg = field(input, cursor)
+        if arg.ok == false { return }
+        if is(input, arg, &"--to") {
+            found = true
+            if i + 1 < argv.n {
+                let next = field(input, arg.stop)
+                if next.ok { export_to = next }
+            }
+        }
+        cursor = arg.stop
+        i = i + 1
+    }
+    put_field(input, export_to.at, export_to.stop)
+    put_flag(it.words == 1 and it.strange == false)
+}

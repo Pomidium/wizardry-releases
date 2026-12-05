@@ -63,11 +63,11 @@ setup that is distinctly its own, that nothing installed for another tool can ad
   reports one line. Folders of the home nobody exported are copied as they are (`left_over`), so
   a plugin that is switched off loses nothing. `src/` still knows no default: memory's export is
   in memory's repository.
-- **Delete is decided in Bend, whole.** `doomed` answers the paths, `goes` whether they go now.
+- **Delete is decided in Truss, whole** (`core/keep/truss/delete.truss`). `doomed` answers the paths, `goes` whether they go now.
   The host only asks the disk what is there, runs the export, and removes what `goes` returned.
-  Never add a path to a deletion in TypeScript, and never widen `wanted` without a law that says
-  what it may not reach: `delete_spares_your_home`, `delete_keeps_the_export`,
-  `old_spares_wizardry`. Paths are compared as text, so the host hands over real paths
+  Never add a path to a deletion in TypeScript, and never widen `wanted` without a clause that says
+  what it may not reach: the `ensures` of `doomed` (never the user's home, never the export)
+  and of `old_counts` (the old setup never takes wizardry along). Paths are compared as text, so the host hands over real paths
   (`real` in `src/keep.ts` follows links first).
 - The tests for all of this run wizardry as a command against a made-up home directory
   (`machine()` in `test/wizardry.test.mjs`). Never try `delete` against the real one.
@@ -98,8 +98,8 @@ Read in this order:
 | `LAWS.bend`, `PROOF.bend` | What must hold of those decisions for every input, and the proofs. The lemmas every proof leans on (`same`, `alike`, `add_zero`) are here |
 | `bend/look/` | `look.bend`: how calls and results read, the header's layout and the cap's frames and colors. With its `LAWS.bend` and `PROOF.bend` |
 | `core/args/` | The command line, in Truss: `truss/` (`args.truss` how it splits between wizardry and Pi, `said.truss` what is said of it, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/args` |
-| `bend/keep/` | `keep.bend`: what an export holds and how a conversation reads in it, what `delete` may remove and when. With its `LAWS.bend` and `PROOF.bend` |
-| `core/*.mjs` | The compiled Bend, committed: `core.mjs`, `look.mjs`, `keep.mjs`. Never edit them; `npm run core` writes them |
+| `core/keep/` | Export and delete, in Truss: `truss/` (`paths.truss` what lies inside what, `export.truss` what an export holds and how a conversation reads in it, `delete.truss` what `delete` may remove and when, `asked.truss` their command line, `said.truss` what they say, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/keep` |
+| `core/*.mjs` | The compiled Bend, committed: `core.mjs`, `look.mjs`. Never edit them; `npm run core` writes them |
 | `src/core.ts` | The only importer of the compiled Bend and of the core's Truss programs: arrays in, arrays out, no decisions |
 | `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Bend answered. Nothing here decides or computes |
 | `src/boot.ts` | Building the Cordis root: `Actions`, `Plugins`, the builtin set, plugin directories |
@@ -155,8 +155,7 @@ What stays TypeScript or JavaScript, and why, so that nobody has to work it out 
 
 If you find TypeScript that decides or computes and is not on this list, it is a leftover: move it.
 
-- **A new decision goes in `bend/core.bend`**, or in the part it belongs to (`bend/look/`,
-  `bend/args/`, `bend/keep/`), with a one-line crossing in `src/core.ts`. If a rule must hold for
+- **A new decision goes in `bend/core.bend`**, or in the part it belongs to (`bend/look/`), with a one-line crossing in `src/core.ts`. If a rule must hold for
   every input, state it in the `LAWS.bend` beside it and prove it in that `PROOF.bend`. A part
   imports the core as `C` and never the other way round; no file here is to pass 1000 lines:
   when one would, give the concern a folder of its own.
@@ -183,7 +182,7 @@ If you find TypeScript that decides or computes and is not on this list, it is a
 
 The owner's decision of December 2026: what is written in Bend moves to Truss
 (https://github.com/finiteloop/truss), part by part; Pi, Cordis and the host stay JavaScript.
-The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line) is done; look, keep and `bend/core.bend` follow, each to `core/<part>/`. Until a part is moved it stays Bend, and
+The four defaults built here (`when`, `queue`, `division`, `defintire`) are done. The core is moving now, by the owner's word that wizardry then runs on Apple-silicon Macs and Linux only: `core/args/` (the command line) and `core/keep/` (export and delete) are done; look and `bend/core.bend` follow, each to `core/<part>/`. Until a part is moved it stays Bend, and
 the rules above hold for it.
 
 - **A part is a Truss package** in `<part>/truss/` (its `package.truss` names it and the one
@@ -207,6 +206,11 @@ the rules above hold for it.
 - **Of the command line's seven laws** one is a clause Truss proves (`own_theme` in
   `args.truss`); six are tests on generated arguments: they say which arguments come out, in
   which order, and Truss cannot state what a def writes.
+- **Of export and delete's six laws** five are in three clauses Truss proves: `goes` (nothing
+  without --yes, nothing when the export failed), `doomed` (never the user's home, never the
+  export) and `old_counts` (the old setup never takes wizardry along). Each is stated on the
+  def that decides, over the answers of `inside`; that `inside` reads paths rightly is tested on
+  a grid of them (`test/core.test.mjs`). One is a test (an export stays in its folder).
 - **The shared helpers are copied, by the build.** `truss/wire/` is the one place they are
   written; `truss/build.sh` copies it into each part as `truss/wire/`, and the test fails when a
   copy differs. Never edit a copy. Truss's own way to share code, a contract with a provider

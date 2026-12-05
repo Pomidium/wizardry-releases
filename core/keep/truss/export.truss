@@ -1,0 +1,260 @@
+// Export: what an export holds, where it goes, and how a conversation reads in it.
+
+// Where an export goes: where the user said, else a folder in their home directory named for the
+// day, and for which export of that day it is when the name is taken.
+function export_dir(input: &Slice<UInt8>, chosen: Field, userhome: Field, day: Field, again: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    if chosen.stop > chosen.at { put(input, chosen.at, chosen.stop); return }
+    put(input, userhome.at, userhome.stop)
+    say(&"/wizardry-export-")
+    put(input, day.at, day.stop)
+    if again > 0 {
+        write_byte('-')
+        put_number(again + 1)
+    }
+}
+
+// One setup whose conversations an export copies: its name, and where it keeps them.
+function origin(input: &Slice<UInt8>, name: &Slice<UInt8>, dir: Field) -> ()
+    effects { host_io, read(input), read(name), write_stdout }
+{
+    let owner = match allocate<UInt8>(dir.stop - dir.at + 16) { Success(o) => o, Error(_) => { return } }
+    let sessions = in_dir(owner, input, dir, &"sessions")
+    put_word(name)
+    put_field(&sessions, 0, sessions.len)
+    release_storage(sessions)
+}
+
+// Whether `path` is where a setup keeps its conversations, or inside it.
+function in_sessions(input: &Slice<UInt8>, path: Field, dir: Field) -> Bool
+    effects { host_io, read(input) }
+{
+    let owner = match allocate<UInt8>(dir.stop - dir.at + 16) { Success(o) => o, Error(_) => { return true } }
+    let sessions = in_dir(owner, input, dir, &"sessions")
+    let within = inside(input, path.at, path.stop, &sessions, 0, sessions.len)
+    release_storage(sessions)
+    within
+}
+
+// Whether an export may be written to a folder: not into the very folders it copies from.
+function export_fits(within_own: Bool, within_old: Bool) -> Bool
+    ensures (if within_own or within_old { result == false } else { result == true })
+    terminates
+{
+    within_own == false and within_old == false
+}
+
+// The file beside a conversation that holds it as text to read.
+function readable(input: &Slice<UInt8>, path: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if ends(input, path.at, path.stop, &".jsonl") { put(input, path.at, path.stop - 6) } else { put(input, path.at, path.stop) }
+    say(&".md")
+}
+
+// A time to the minute: "2026-11-20 19:16:34" is "2026-11-20 19:16".
+function minute(input: &Slice<UInt8>, stamp: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    put(input, stamp.at, take(input, stamp.at, stamp.stop, 16, false))
+}
+
+function transcript_head(input: &Slice<UInt8>, file: Field, cwd: Field, started: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"# Conversation of ")
+    minute(input, started)
+    say(&"\n\n- Directory: ")
+    put(input, cwd.at, cwd.stop)
+    say(&"\n- Kept whole in: ")
+    put(input, file.at, file.stop)
+    say(&"\n\n")
+}
+
+// What was said, in full, under who said it and when. Nothing when nothing was said.
+function said_block(input: &Slice<UInt8>, who: &Slice<UInt8>, at: Field, text: Field) -> ()
+    effects { read(input), read(who), write_stdout }
+{
+    let stop = trim_stop(input, text.at, text.stop)
+    if stop <= text.at { return }
+    say(&"## ")
+    say(who)
+    say(&" · ")
+    minute(input, at)
+    say(&"\n\n")
+    put(input, text.at, stop)
+    say(&"\n\n")
+}
+
+// A call, on one line.
+function call_line(input: &Slice<UInt8>, name: &Slice<UInt8>, args: Field) -> ()
+    effects { host_io, read(input), read(name), write_stdout }
+{
+    say(&"> **")
+    say(name)
+    say(&"** ")
+    put_short(input, args.at, args.stop, 200)
+    say(&"\n\n")
+}
+
+// What a call came back with: its first ten lines as the terminal shows them, set apart as a
+// block, and how many more there are.
+function result_block(input: &Slice<UInt8>, text: Field) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    let owner = match allocate<UInt8>((text.stop - text.at) * 3 + 1) { Success(o) => o, Error(_) => { return } }
+    let shown = expand(owner, input, text.at, text.stop)
+    let stop = trim_stop(&shown, 0, shown.len)
+    say(&"    ")
+    let mutable at: UnsignedWord = 0
+    let mutable lines: UnsignedWord = 1
+    while at < stop {
+        if shown[at] == '\n' {
+            lines = lines + 1
+            if lines <= 10 { say(&"\n    ") }
+        } else if lines <= 10 { write_byte(shown[at]) }
+        at = at + 1
+    }
+    release_storage(shown)
+    if lines > 10 {
+        say(&"\n    ... ")
+        put_number(lines - 10)
+        say(&" more lines, in the .jsonl")
+    }
+    say(&"\n\n")
+}
+
+// One piece of a conversation as text to read: what was said in full, a call on one line, what
+// it came back with by its first lines. Nothing for what is not written down: thinking, the
+// system prompt and everything that is not conversation are left to the .jsonl.
+function piece(input: &Slice<UInt8>, kind: Field, name: Field, at: Field, text: Field) -> ()
+    effects { host_io, read(input), write_stdout }
+{
+    if is(input, kind, &"user") { said_block(input, &"User", at, text); return }
+    if is(input, kind, &"assistant") { said_block(input, &"Assistant", at, text); return }
+    if is(input, kind, &"toolCall") {
+        let owner = match allocate<UInt8>(name.stop - name.at + 1) { Success(o) => o, Error(_) => { return } }
+        let mutable called = owner
+        let mutable i = name.at
+        while i < name.stop and i < input.len {
+            initialize_next(called, input[i]);
+            i = i + 1
+        }
+        call_line(input, &called, text)
+        release_storage(called)
+        return
+    }
+    if is(input, kind, &"toolResult") { result_block(input, text); return }
+    if is(input, kind, &"bashExecution") {
+        call_line(input, &"$", name)
+        result_block(input, text)
+        return
+    }
+    if is(input, kind, &"image") { say(&"*(an image)*\n\n"); return }
+    if is(input, kind, &"compaction") or is(input, kind, &"branch_summary") { said_block(input, &"Summary of what came before", at, text); return }
+    if is(input, kind, &"custom_message") { said_block(input, &"Note", at, text); return }
+    if is(input, kind, &"error") { said_block(input, &"Error", at, text) }
+}
+
+// Whether a folder of wizardry's directory is not a plugin's data: the program, the plugins,
+// the conversations (copied one by one), Pi's directory, whose logins stay where they are, and
+// the tools installed for plugins (`tools`, `bin`), which are programs and can be installed again.
+function own_folder(input: &Slice<UInt8>, name: Field) -> Bool
+    effects { read(input) }
+{
+    is(input, name, &"app") or is(input, name, &"plugins") or is(input, name, &"sessions") or is(input, name, &"pi")
+        or is(input, name, &"update.lock") or is(input, name, &"tools") or is(input, name, &"bin") or is(input, name, &"node")
+}
+
+// A plugin that keeps data keeps it in a folder of wizardry's directory and exports it into a
+// folder of the same name. The folders nobody exported are copied as they are, so that nothing
+// kept is missing from an export because its plugin was switched off or does not export.
+function left_over(input: &Slice<UInt8>, folders: Fields, written: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = folders.at
+    let mutable i: UnsignedWord = 0
+    while i < folders.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        if own_folder(input, it) == false and among(input, written, it) == false { put_field(input, it.at, it.stop) }
+        cursor = it.stop
+        i = i + 1
+    }
+}
+
+// What an export holds, each line ended by a zero byte: the conversations taken from each setup
+// (its name, where from, how many), then what each plugin wrote.
+function export_lines(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> ()
+    effects { read(input), write_stdout }
+{
+    let mutable some = false
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let name = field(input, cursor)
+        let origin = field(input, name.stop)
+        let found = field(input, origin.stop)
+        if name.ok == false or origin.ok == false or found.ok == false { return }
+        if count(input, found) > 0 {
+            counted(count(input, found), &"conversation", &"conversations")
+            say(&" from ")
+            put(input, origin.at, origin.stop)
+            say(&", in conversations/")
+            put(input, name.at, name.stop)
+            say(&"/")
+            write_byte(0)
+            some = true
+        }
+        cursor = found.stop
+        i = i + 1
+    }
+    let wrote = fields(input, cursor)
+    if wrote.ok == false { return }
+    cursor = wrote.at
+    i = 0
+    while i < wrote.n {
+        let it = field(input, cursor)
+        if it.ok == false { return }
+        put(input, it.at, it.stop)
+        write_byte(0)
+        some = true
+        cursor = it.stop
+        i = i + 1
+    }
+    if some == false {
+        say(&"nothing: no conversation and no memory was found")
+        write_byte(0)
+    }
+}
+
+// The note left in an export, saying what is in it.
+function export_readme(input: &Slice<UInt8>, day: Field, lines: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"# wizardry export of ")
+    put(input, day.at, day.stop)
+    say(&"\n\nEverything here is a copy: nothing was removed from where it was kept.\n\n")
+    if lines.n > 0 {
+        say(&"- ")
+        put_joined(input, lines, &"\n- ")
+    }
+    say(&"\n\nEach conversation is here twice. The `.jsonl` is the session exactly as it was kept, and\n")
+    say(&"`wizardry --session <that file>` carries it on. The `.md` beside it is the same conversation\n")
+    say(&"as text to read.\n")
+}
+
+// What `wizardry export` says when it is done.
+function export_said(input: &Slice<UInt8>, dir: Field, lines: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"exported to ")
+    put(input, dir.at, dir.stop)
+    say(&":\n")
+    if lines.n > 0 {
+        say(&"  ")
+        put_joined(input, lines, &"\n  ")
+    }
+    write_byte('\n')
+}

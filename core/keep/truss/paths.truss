@@ -1,0 +1,57 @@
+// Paths: what lies inside what, and what holds a path.
+
+// Whether `path[plo..phi]` is `root[rlo..rhi]` or lies somewhere under it.
+function inside(path: &Slice<UInt8>, plo: UnsignedWord, phi: UnsignedWord, root: &Slice<UInt8>, rlo: UnsignedWord, rhi: UnsignedWord) -> Bool
+    effects { read(path), read(root) }
+{
+    if phi < plo or rhi < rlo or phi > path.len or rhi > root.len { return false }
+    let size = rhi - rlo
+    if phi - plo < size { return false }
+    let mutable i: UnsignedWord = 0
+    while i < size {
+        if path[plo + i] != root[rlo + i] { return false }
+        i = i + 1
+    }
+    if phi - plo == size { return true }
+    // Under it: what follows the root begins a name of its own.
+    if size > 0 and root[rhi - 1] == '/' { return true }
+    path[plo + size] == '/'
+}
+
+// `file` in `dir`, appended to `owner`. Needs room for both and one byte more.
+function in_dir(owner: Storage<UInt8>, input: &Slice<UInt8>, dir: Field, file: &Slice<UInt8>) -> Storage<UInt8>
+    effects { read(input), read(file) }
+{
+    let mutable out = owner
+    let mutable at = dir.at
+    while at < dir.stop and at < input.len {
+        initialize_next(out, input[at]);
+        at = at + 1
+    }
+    if dir.stop <= dir.at or dir.stop > input.len or input[dir.stop - 1] != '/' { initialize_next(out, '/'); }
+    let mutable i: UnsignedWord = 0
+    while i < file.len {
+        initialize_next(out, file[i]);
+        i = i + 1
+    }
+    out
+}
+
+// Where the directory a path is in ends: before its last slash, or at its start when it has none.
+function parent(input: &Slice<UInt8>, path: Field) -> UnsignedWord
+    effects { read(input) }
+{
+    let mutable at = path.stop
+    while at > path.at and at <= input.len {
+        if input[at - 1] == '/' { return at - 1 }
+        at = at - 1
+    }
+    path.at
+}
+
+// Whether a path is a full one.
+function rooted(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord) -> Bool
+    effects { read(bytes) }
+{
+    lo < hi and lo < bytes.len and bytes[lo] == '/'
+}

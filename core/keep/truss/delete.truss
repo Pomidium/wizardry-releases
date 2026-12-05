@@ -1,0 +1,197 @@
+// Delete: what `wizardry delete <what>` may remove, and when.
+
+// What can be deleted.
+const CONVERSATIONS: UInt8 = 0
+const MEMORIES: UInt8 = 1
+const OLD: UInt8 = 2
+const ALL: UInt8 = 3
+const UNKNOWN: UInt8 = 4
+
+function what_of(input: &Slice<UInt8>, word: Field) -> UInt8
+    effects { read(input) }
+{
+    if is(input, word, &"conversations") { return CONVERSATIONS }
+    if is(input, word, &"memories") { return MEMORIES }
+    if is(input, word, &"old") { return OLD }
+    if is(input, word, &"all") { return ALL }
+    UNKNOWN
+}
+
+// Whether Pi's own setup counts as an old one to delete.
+//
+// Law: deleting the old setup leaves wizardry whole. It counts only when it is neither inside
+// wizardry's directory (`old_in_home`) nor wizardry's directory itself or what holds it
+// (`home_in_old`).
+function old_counts(old_in_home: Bool, home_in_old: Bool) -> Bool
+    ensures (if old_in_home or home_in_old { result == false } else { result == true })
+    terminates
+{
+    old_in_home == false and home_in_old == false
+}
+
+// What a word names, appended to `owner`: wizardry's conversations, its memories, Pi's own
+// setup, or all of wizardry. Nothing when the word names nothing, when wizardry's directory is
+// not a full path, or when Pi's setup is no old one.
+function wanted(owner: Storage<UInt8>, input: &Slice<UInt8>, what: UInt8, home: Field, old: Field) -> Storage<UInt8>
+    effects { read(input) }
+{
+    if what == UNKNOWN or rooted(input, home.at, home.stop) == false { return owner }
+    if what == CONVERSATIONS { return in_dir(owner, input, home, &"sessions") }
+    if what == MEMORIES { return in_dir(owner, input, home, &"memory") }
+    if what == OLD and old_counts(inside(input, old.at, old.stop, input, home.at, home.stop), inside(input, home.at, home.stop, input, old.at, old.stop)) == false { return owner }
+    let it = if what == OLD { old } else { home }
+    let mutable out = owner
+    let mutable at = it.at
+    while at < it.stop and at < input.len {
+        initialize_next(out, input[at]);
+        at = at + 1
+    }
+    out
+}
+
+// Whether what is wanted is removed.
+//
+// Laws: nothing is removed unless there is something to remove and it is a full path; never
+// when removing it would take the user's home directory along (`takes_home`: the home is it or
+// inside it); never when it would take the export that was just made of it (`takes_export`).
+function doomed(some: Bool, full: Bool, takes_home: Bool, takes_export: Bool) -> Bool
+    ensures (if some == false or full == false or takes_home or takes_export { result == false } else { result == true })
+    terminates
+{
+    some and full and takes_home == false and takes_export == false
+}
+
+// How an export asked for before a deletion ended.
+const KEPT: UInt8 = 0
+const FAILED: UInt8 = 1
+const WAIVED: UInt8 = 2
+
+function exported_of(input: &Slice<UInt8>, word: Field) -> UInt8
+    effects { read(input) }
+{
+    if is(input, word, &"Kept") { return KEPT }
+    if is(input, word, &"Waived") { return WAIVED }
+    FAILED
+}
+
+// Whether what would be removed is: once the user said --yes and the export is kept (or was
+// waived with --no-export), and otherwise not.
+//
+// Laws: without --yes, nothing is deleted; and when the export that comes first did not finish,
+// nothing is deleted.
+function goes(yes: Bool, exported: UInt8) -> Bool
+    ensures (if yes == false or exported == FAILED { result == false } else { true })
+    terminates
+{
+    yes and (exported == KEPT or exported == WAIVED)
+}
+
+// Why `wizardry delete <what>` removes nothing, or nothing said when it would remove something.
+function why_not(input: &Slice<UInt8>, what: UInt8, home: Field, old: Field, want: &Slice<UInt8>, takes_home: Bool, takes_export: Bool, export: Field) -> ()
+    effects { read(input), read(want), write_stdout }
+{
+    if what == UNKNOWN { say(&"say what to delete: conversations, memories, old or all"); return }
+    if rooted(input, home.at, home.stop) == false { say(&"nothing was deleted: wizardry's directory is not a full path"); return }
+    if want.len == 0 {
+        say(&"nothing to delete: Pi's own directory (")
+        put(input, old.at, old.stop)
+        say(&") is wizardry's, inside it, or holds it, so it is not an old setup")
+        return
+    }
+    if rooted(want, 0, want.len) == false {
+        say(&"nothing was deleted: ")
+        put(input, old.at, old.stop)
+        say(&" is not a full path")
+        return
+    }
+    if takes_home { say(&"nothing was deleted: that would take your home directory along"); return }
+    if takes_export {
+        say(&"nothing was deleted: the export would go to ")
+        put(input, export.at, export.stop)
+        say(&", inside what is deleted. Name another folder with --to.")
+    }
+}
+
+// The folders left empty by deleting Pi's own setup (~/.pi, once ~/.pi/agent is gone): what
+// holds each path that goes. They are removed only if empty; none of them unless every one is a
+// full path, and never the user's home directory or what holds it.
+function emptied(input: &Slice<UInt8>, what: UInt8, gone: Fields, userhome: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    if what != OLD { return }
+    let mutable pass: UInt8 = 0
+    while pass < 2 {
+        let mutable cursor = gone.at
+        let mutable i: UnsignedWord = 0
+        while i < gone.n {
+            let it = field(input, cursor)
+            if it.ok == false { return }
+            let stop = parent(input, it)
+            if pass == 0 {
+                if rooted(input, it.at, stop) == false { return }
+                if inside(input, userhome.at, userhome.stop, input, it.at, stop) { return }
+            } else { put_field(input, it.at, stop) }
+            cursor = it.stop
+            i = i + 1
+        }
+        pass = pass + 1
+    }
+}
+
+// The links that would point at nothing once `gone` is deleted: after `gone`, how many links,
+// and of each its path and what it points to. They go with it.
+function dangling(input: &Slice<UInt8>, gone: Fields) -> ()
+    effects { read(input), write_stdout }
+{
+    let links = field(input, gone.stop)
+    if links.ok == false { return }
+    let n = count(input, links)
+    let mutable cursor = links.stop
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let path = field(input, cursor)
+        let target = field(input, path.stop)
+        if path.ok == false or target.ok == false { return }
+        let mutable other = gone.at
+        let mutable j: UnsignedWord = 0
+        let mutable taken = false
+        while j < gone.n and taken == false {
+            let it = field(input, other)
+            if it.ok == false { return }
+            if inside(input, target.at, target.stop, input, it.at, it.stop) { taken = true }
+            other = it.stop
+            j = j + 1
+        }
+        if taken { put_field(input, path.at, path.stop) }
+        cursor = target.stop
+        i = i + 1
+    }
+}
+
+// Where commands that are links are looked for: beside the one wizardry was started by, where
+// the user named, and where the installer puts them; each once, and none that is no place.
+function link_dirs(input: &Slice<UInt8>, invoked: Field, named: Field, userhome: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    let beside = Field { ok: true, at: invoked.at, stop: parent(input, invoked) }
+    if beside.stop > beside.at { put_field(input, beside.at, beside.stop) }
+    let again = same(input, named, beside)
+    if named.stop > named.at and again == false { put_field(input, named.at, named.stop) }
+    // The installer's: the user's home and "/.local/bin", unless it was said already.
+    let tail = "/.local/bin"
+    let size = userhome.stop - userhome.at
+    if is_joined(input, beside, userhome, &tail) or is_joined(input, named, userhome, &tail) { return }
+    put_number(size + tail.len)
+    write_byte('\n')
+    put(input, userhome.at, userhome.stop)
+    say(&tail)
+}
+
+// Whether a field is `head` followed by `tail`.
+function is_joined(input: &Slice<UInt8>, it: Field, head: Field, tail: &Slice<UInt8>) -> Bool
+    effects { read(input), read(tail) }
+{
+    let size = head.stop - head.at
+    if it.stop - it.at != size + tail.len { return false }
+    same(input, Field { ok: true, at: it.at, stop: it.at + size }, head) and begins(input, it.at + size, it.stop, tail)
+}

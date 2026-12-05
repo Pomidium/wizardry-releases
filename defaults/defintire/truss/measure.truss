@@ -60,15 +60,6 @@ function standing(input: &Slice<UInt8>, words: Fields, unmeasured: UnsignedWord)
     say(&" could not be measured")
 }
 
-// A number and what it counts: 1 criterion, 2 criteria.
-function counted(n: UnsignedWord, one: &Slice<UInt8>, many: &Slice<UInt8>) -> ()
-    effects { read(one), read(many), write_stdout }
-{
-    put_number(n)
-    write_byte(' ')
-    if n == 1 { say(one) } else { say(many) }
-}
-
 // The score: the weighted mean of where the candidate stands, in thousandths; 0 with nothing
 // measured. The marks are the `n` pairs from `at`: how much a criterion weighs, and where the
 // candidate stands on it.
@@ -148,17 +139,6 @@ function thousandths(n: UnsignedWord) -> ()
     put_number(n / 10)
     write_byte('.')
     put_number(n modulo 10)
-}
-
-// A text on one line and cut to `n` characters.
-function put_short(bytes: &Slice<UInt8>, lo: UnsignedWord, hi: UnsignedWord, n: UnsignedWord) -> ()
-    effects { host_io, read(bytes), write_stdout }
-{
-    if hi <= lo { return }
-    let owner = match allocate<UInt8>(hi - lo) { Success(o) => o, Error(_) => { return } }
-    let line = squash(owner, bytes, lo, hi, false)
-    put_clipped(&line, 0, line.len, n)
-    release_storage(line)
 }
 
 // One criterion in a measurement.

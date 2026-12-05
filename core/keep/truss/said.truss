@@ -1,0 +1,122 @@
+// What export and delete say.
+
+function delete_usage() -> ()
+    effects { write_stdout }
+{
+    say(&"usage: wizardry delete <what> [--yes] [--to <folder>] [--no-export]\n")
+    say(&"\n")
+    say(&"  conversations   every conversation wizardry has kept\n")
+    say(&"  memories        everything wizardry remembers\n")
+    say(&"  old             Pi's own setup, which wizardry no longer reads: its logins, settings,\n")
+    say(&"                  conversations, extensions and the pi program\n")
+    say(&"  all             all of wizardry: the program, its plugins, logins, conversations and memories\n")
+    say(&"\n")
+    say(&"Without --yes it says what would be deleted and deletes nothing. With --yes it first exports\n")
+    say(&"every conversation and memory (to --to <folder>, else ~/wizardry-export-<day>), and deletes\n")
+    say(&"only once that is done; --no-export skips the export.\n")
+}
+
+function size_text(bytes: UnsignedWord) -> ()
+    effects { write_stdout }
+{
+    if bytes < 1000 { counted(bytes, &"byte", &"bytes"); return }
+    if bytes < 1000000 {
+        put_number(bytes / 1000)
+        say(&" KB")
+        return
+    }
+    if bytes < 1000000000 {
+        put_number(bytes / 1000000)
+        say(&" MB")
+        return
+    }
+    put_number(bytes / 1000000000)
+    say(&" GB")
+}
+
+// What goes, a line each: the `n` paths from `at` with how much is in each, then the commands
+// that point into them. Answers where the links end.
+function gone_lines(input: &Slice<UInt8>, at: UnsignedWord, n: UnsignedWord) -> Field
+    effects { read(input), write_stdout }
+{
+    let mutable cursor = at
+    let mutable i: UnsignedWord = 0
+    while i < n {
+        let path = field(input, cursor)
+        let bytes = field(input, path.stop)
+        if path.ok == false or bytes.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"  ")
+        put(input, path.at, path.stop)
+        say(&"  (")
+        size_text(count(input, bytes))
+        say(&")\n")
+        cursor = bytes.stop
+        i = i + 1
+    }
+    let links = fields(input, cursor)
+    if links.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+    cursor = links.at
+    i = 0
+    while i < links.n {
+        let it = field(input, cursor)
+        if it.ok == false { return Field { ok: false, at: 0, stop: 0 } }
+        say(&"  ")
+        put(input, it.at, it.stop)
+        say(&"  (a command that points into it)\n")
+        cursor = it.stop
+        i = i + 1
+    }
+    Field { ok: true, at: at, stop: links.stop }
+}
+
+// What `wizardry delete <what>` says without --yes: what would go, and that nothing has. After
+// the word: how many paths and they, the links, where the export goes, whether it is waived.
+function delete_preview(input: &Slice<UInt8>, word: Field, rows: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"wizardry delete ")
+    put(input, word.at, word.stop)
+    say(&" would delete:\n")
+    let after = gone_lines(input, rows.stop, count(input, rows))
+    let folder = field(input, after.stop)
+    let waived = field(input, folder.stop)
+    if after.ok == false or folder.ok == false or waived.ok == false { return }
+    if yes(input, waived) { say(&"Nothing is exported first: you said --no-export.") } else {
+        say(&"First, every conversation and memory is exported to ")
+        put(input, folder.at, folder.stop)
+        say(&".")
+    }
+    say(&"\nNothing has been deleted. To go ahead: wizardry delete ")
+    put(input, word.at, word.stop)
+    say(&" --yes")
+    if yes(input, waived) { say(&" --no-export") }
+    write_byte('\n')
+}
+
+// What it says once it has deleted.
+function deleted_said(input: &Slice<UInt8>, rows: Field) -> ()
+    effects { read(input), write_stdout }
+{
+    say(&"deleted:\n")
+    let after = gone_lines(input, rows.stop, count(input, rows))
+    let folder = field(input, after.stop)
+    let waived = field(input, folder.stop)
+    if after.ok == false or folder.ok == false or waived.ok == false { return }
+    if yes(input, waived) { say(&"Nothing is exported first: you said --no-export.") } else {
+        say(&"Every conversation and memory was exported first, to ")
+        put(input, folder.at, folder.stop)
+        say(&".")
+    }
+    write_byte('\n')
+}
+
+// What is said when what was named is not on this machine.
+function nothing_there(what: UInt8) -> ()
+    effects { write_stdout }
+{
+    if what == CONVERSATIONS { say(&"nothing to delete: wizardry has kept no conversation") } else if what == MEMORIES {
+        say(&"nothing to delete: wizardry remembers nothing")
+    } else if what == OLD { say(&"nothing to delete: there is no setup of Pi's own on this machine") } else if what == ALL {
+        say(&"nothing to delete: wizardry's directory is not there")
+    } else { say(&"nothing to delete") }
+}

@@ -1,0 +1,177 @@
+// Export and delete: what an export holds, how a conversation reads in it, what `delete` may
+// remove and when. Part of wizardry's core.
+//
+// The host (src/core.ts) asks one thing per run; wire/wire.truss says how.
+
+// The field at `at`, or an empty one where the input has ended: what is asked says how many it reads.
+function maybe(input: &Slice<UInt8>, at: UnsignedWord) -> Field
+    effects { read(input) }
+{
+    let it = field(input, at)
+    if it.ok { it } else { Field { ok: true, at: at, stop: at } }
+}
+
+// What is asked with no more than a few texts.
+function simple(input: &Slice<UInt8>, op: Field, a: Field, b: Field, c: Field, d: Field) -> Bool
+    effects { host_io, read(input), write_stdout }
+{
+    if is(input, op, &"sessions_dir") {
+        let owner = match allocate<UInt8>(a.stop - a.at + 16) { Success(o) => o, Error(_) => { return false } }
+        let dir = in_dir(owner, input, a, &"sessions")
+        say(&dir)
+        release_storage(dir)
+        return true
+    }
+    if is(input, op, &"export_dir") { export_dir(input, a, b, c, count(input, d)); return true }
+    if is(input, op, &"origins") {
+        origin(input, &"wizardry", a)
+        origin(input, &"pi", b)
+        return true
+    }
+    if is(input, op, &"export_fits") { put_bool(export_fits(in_sessions(input, a, b), in_sessions(input, a, c))); return true }
+    if is(input, op, &"is_conversation") { put_bool(ends(input, a.at, a.stop, &".jsonl")); return true }
+    if is(input, op, &"conversation_to") {
+        // Under the name of the setup it came from, at the path it had there.
+        put(input, a.at, a.stop)
+        say(&"/conversations/")
+        put(input, b.at, b.stop)
+        say(&"/")
+        put(input, c.at, c.stop)
+        return true
+    }
+    if is(input, op, &"readable") { readable(input, a); return true }
+    if is(input, op, &"transcript_head") { transcript_head(input, a, b, c); return true }
+    if is(input, op, &"piece") { piece(input, a, b, c, d); return true }
+    if is(input, op, &"left_over_line") {
+        put(input, a.at, a.stop)
+        say(&"/ as it was kept: no loaded plugin exported it")
+        return true
+    }
+    if is(input, op, &"export_inside") {
+        say(&"not exported: ")
+        put(input, a.at, a.stop)
+        say(&" is inside the conversations it would copy. Name another folder.")
+        return true
+    }
+    if is(input, op, &"export_taken") {
+        say(&"not exported: ")
+        put(input, a.at, a.stop)
+        say(&" is not empty. Name a new folder, so that nothing in it is overwritten.")
+        return true
+    }
+    if is(input, op, &"export_broke") {
+        say(&"the export did not finish: ")
+        put(input, a.at, a.stop)
+        return true
+    }
+    if is(input, op, &"export_first_failed") {
+        say(&"nothing was deleted: the export did not finish (")
+        put(input, a.at, a.stop)
+        say(&"). Fix that, or pass --no-export to delete without one.")
+        return true
+    }
+    if is(input, op, &"old_home_link") {
+        put(input, a.at, a.stop)
+        say(&"/.izardry")
+        return true
+    }
+    if is(input, op, &"link_dirs") { link_dirs(input, a, b, c); return true }
+    if is(input, op, &"nothing_there") { nothing_there(what_of(input, a)); return true }
+    if is(input, op, &"delete_preview") { delete_preview(input, a, b); return true }
+    if is(input, op, &"deleted_said") { deleted_said(input, a); return true }
+    false
+}
+
+// `wizardry delete <what>`: what it removes, as a list of one path or of none; or why it
+// removes nothing. After the word: wizardry's directory, Pi's own, the user's home, and where
+// the export goes.
+function removal(input: &Slice<UInt8>, why: Bool, word: Field, home: Field, old: Field, userhome: Field) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let export = field(input, userhome.stop)
+    if export.ok == false { return 64 }
+    let what = what_of(input, word)
+    let owner = match allocate<UInt8>((home.stop - home.at) + (old.stop - old.at) + 16) { Success(o) => o, Error(_) => { return 70 } }
+    let want = wanted(owner, input, what, home, old)
+    let some = want.len > 0
+    let takes_home = some and inside(input, userhome.at, userhome.stop, &want, 0, want.len)
+    let takes_export = some and inside(input, export.at, export.stop, &want, 0, want.len)
+    if why {
+        why_not(input, what, home, old, &want, takes_home, takes_export, export)
+    } else if doomed(some, rooted(&want, 0, want.len), takes_home, takes_export) {
+        put_field(&want, 0, want.len)
+    }
+    release_storage(want)
+    0
+}
+
+function answer(input: &Slice<UInt8>) -> UInt8
+    effects { host_io, read(input), write_stdout }
+{
+    let op = field(input, 0)
+    if op.ok == false { return 64 }
+    if is(input, op, &"ready") { say(&"keep"); return 0 }
+    if is(input, op, &"export_usage") { say(&"usage: wizardry export [folder]"); return 0 }
+    if is(input, op, &"delete_usage") { delete_usage(); return 0 }
+    let a = maybe(input, op.stop)
+    let b = maybe(input, a.stop)
+    let c = maybe(input, b.stop)
+    let d = maybe(input, c.stop)
+    if simple(input, op, a, b, c, d) { return 0 }
+    if is(input, op, &"doomed") { return removal(input, false, a, b, c, d) }
+    if is(input, op, &"why_not") { return removal(input, true, a, b, c, d) }
+    if is(input, op, &"export_lines") { export_lines(input, a.stop, count(input, a)); return 0 }
+    if is(input, op, &"export_readme") or is(input, op, &"export_said") {
+        let lines = fields(input, a.stop)
+        if lines.ok == false { return 64 }
+        if is(input, op, &"export_readme") { export_readme(input, a, lines) } else { export_said(input, a, lines) }
+        return 0
+    }
+    if is(input, op, &"emptied") {
+        // What was asked for, the paths that go, the user's home.
+        let gone = fields(input, a.stop)
+        let userhome = field(input, gone.stop)
+        if gone.ok == false or userhome.ok == false { return 64 }
+        emptied(input, what_of(input, a), gone, userhome)
+        return 0
+    }
+    // The rest begin with a list.
+    let first = fields(input, op.stop)
+    if first.ok == false { return 64 }
+    if is(input, op, &"export_asked") { export_asked(input, first); return 0 }
+    if is(input, op, &"delete_asked") { delete_asked(input, first); return 0 }
+    if is(input, op, &"dangling") { dangling(input, first); return 0 }
+    if is(input, op, &"left_over") {
+        let written = fields(input, first.stop)
+        if written.ok == false { return 64 }
+        left_over(input, first, written)
+        return 0
+    }
+    if is(input, op, &"goes") {
+        // The paths, whether the user said --yes, how the export ended.
+        let said_yes = field(input, first.stop)
+        let exported = field(input, said_yes.stop)
+        if said_yes.ok == false or exported.ok == false { return 64 }
+        if goes(yes(input, said_yes), exported_of(input, exported)) {
+            let mutable cursor = first.at
+            let mutable i: UnsignedWord = 0
+            while i < first.n {
+                let it = field(input, cursor)
+                if it.ok == false { return 64 }
+                put_field(input, it.at, it.stop)
+                cursor = it.stop
+                i = i + 1
+            }
+        }
+        return 0
+    }
+    64
+}
+
+function main() -> UInt8 effects { host_io, write_stdout } {
+    let owner = match allocate<UInt8>(ROOM) { Success(o) => o, Error(_) => { return 70 } }
+    let input = read_all(owner)
+    let status = answer(&input)
+    release_storage(input)
+    status
+}
