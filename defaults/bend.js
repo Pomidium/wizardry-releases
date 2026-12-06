@@ -9,8 +9,8 @@
 // as an action. The rules below sit in the action's description, so they are in front of the agent
 // in every session; calling the action returns them again with the output of `bend guide`.
 //
-// It also makes Bend the default: the description tells the agent to write in Bend whatever Bend can
-// express, and to keep other languages for what Bend cannot reach or a codebase or user that wants one.
+// It is not the default language: that is Truss, and the `truss` default says so (Bend was, until
+// December 2026). This is for a codebase already in Bend, and for what Truss cannot express.
 //
 // This file stays JavaScript because it is one file a user copies and edits, and all it does is
 // find a binary and run it, which are calls outside Bend.
@@ -36,15 +36,10 @@ export const RULES = [
   '- parallelize the code whenever possible',
 ].join('\n')
 
-/**
- * Bend is the language wizardry writes in unless there is a reason not to. Like the rules, this
- * reaches the agent the only way anything does here: in the action's description, in every session.
- */
+/** When Bend is what to write in, now that the default is Truss. */
 export const DEFAULT = [
-  'Bend is your default language: write in it everything it can express (logic, data, parsing, decisions).',
-  'Use another only for calls into a library or platform outside Bend, for a codebase already in one',
-  '(follow it; `bend x.bend -o x.mjs` makes Bend callable from JavaScript), or when the user asks.',
-  'When you do not use Bend for something it could express, say why.',
+  'Not your default language (that is Truss): use Bend for a codebase already in Bend,',
+  'for numbers with a fraction, for GPU parallelism, or when the user asks.',
 ].join(' ')
 
 /** The bend binary: the configured one, the one on PATH, or the installer's ~/.bend/bin/bend. */

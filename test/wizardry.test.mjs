@@ -555,15 +555,15 @@ test('the bend default puts its rules in the action description and returns the 
   assert.deepEqual(failures, [])
   const actions = root.get('actions')
   assert.ok(actions.get('bend').description.includes(rules))
-  // Bend is what the agent writes in unless there is a reason not to, said where every session sees it.
-  assert.match(actions.get('bend').description, /Bend is your default language: write in it everything it can express/)
-  assert.match(actions.get('bend').description, /Use another only for calls into a library or platform outside Bend, for a codebase already in one .*or when the user asks/)
+  // Bend is no longer what the agent writes in by default, and says so where every session sees it.
+  assert.doesNotMatch(actions.get('bend').description, /Bend is your default language/)
+  assert.match(actions.get('bend').description, /Not your default language \(that is Truss\)/)
 
   await actions.invoke('plugin_unload', { name: 'bend' })
   await plugins.load(join(DEFAULTS_DIR, 'bend.js'), { bin: fake })
   const withBend = await actions.invoke('bend', {})
   assert.ok(withBend.startsWith(rules))
-  assert.match(withBend, /Bend is your default language/)
+  assert.match(withBend, /Not your default language/)
   assert.match(withBend, /# Bend guide text/)
 
   await actions.invoke('plugin_unload', { name: 'bend' })
@@ -571,6 +571,41 @@ test('the bend default puts its rules in the action description and returns the 
   const without = await actions.invoke('bend', {})
   assert.ok(without.startsWith(rules))
   assert.match(without, /curl -fsSL https:\/\/bend-lang\.com\/install\.sh \| sh/)
+  await root.fiber.dispose()
+})
+
+test('the truss default makes Truss the default language, and returns its rules and manual', async () => {
+  const { home, cwd } = scratch()
+  const { root, plugins, failures } = await boot({ home, cwd, shipped: DEFAULTS_DIR, defaults: ['cordis'] })
+  assert.deepEqual(failures, [])
+  const actions = root.get('actions')
+  // Truss is what the agent writes in unless there is a reason not to, said where every session sees it.
+  assert.match(actions.get('truss').description, /Truss is your default language: write in it everything it can express/)
+  assert.match(actions.get('truss').description, /Use another only for calls into a library or platform outside Truss, for a codebase already in one .*or when the user asks/)
+  assert.match(actions.get('truss').description, /run `truss check` and `truss test` before committing/)
+  // No other default claims the place.
+  const claims = actions.list().filter((action) => /is your default language/.test(action.description)).map((action) => action.name)
+  assert.deepEqual(claims, ['truss'])
+
+  const bin = join(cwd, 'bin')
+  mkdirSync(join(cwd, 'share', 'truss', 'skills', 'truss-package-author'), { recursive: true })
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'truss'), '#!/bin/sh\n', { mode: 0o755 })
+  writeFileSync(join(cwd, 'share', 'truss', 'skills', 'truss-package-author', 'SKILL.md'), '---\nname: x\n---\n# Author a Truss package\n')
+  await actions.invoke('plugin_unload', { name: 'truss' })
+  await plugins.load(join(DEFAULTS_DIR, 'truss.js'), { bin: join(bin, 'truss') })
+  const withTruss = await actions.invoke('truss', {})
+  assert.ok(withTruss.startsWith('When using Truss:'))
+  assert.match(withTruss, /Truss is your default language/)
+  assert.match(withTruss, /github\.com\/finiteloop\/truss\/tree\/main\/docs\/language/)
+  assert.match(withTruss, /# Author a Truss package/)
+  assert.doesNotMatch(withTruss, /name: x/)
+
+  await actions.invoke('plugin_unload', { name: 'truss' })
+  await plugins.load(join(DEFAULTS_DIR, 'truss.js'), { bin: join(cwd, 'missing') })
+  const without = await actions.invoke('truss', {})
+  assert.match(without, /Truss is not installed/)
+  assert.match(without, /tools\/install-truss\.sh/)
   await root.fiber.dispose()
 })
 

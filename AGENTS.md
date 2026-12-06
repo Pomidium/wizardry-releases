@@ -108,7 +108,7 @@ Read in this order:
 | `src/apart.ts` | Pointing Pi at wizardry's own directory, bringing logins over once, and the environment a command the agent runs sees |
 | `src/keep.ts` | `wizardry export` and `wizardry delete`, and the `export` event plugins answer |
 | `src/look.ts` | Header, themes, how calls and results render |
-| `defaults/*.js` | The shipped default plugins; `bend.js` is the example of a skill as an action |
+| `defaults/*.js` | The shipped default plugins: `truss.js`, the skill that makes Truss the agent's default language, and `bend.js`, the Bend skill, which no longer claims that. Either is the example of a skill as an action |
 | `defaults/division/` | The division default, in Truss: `truss/` (`owns.truss` who may write what and which changed files are strays, `cut.truss` whether a cut is made, `laws.truss` the laws a Bend file declares and a path as the cut takes it, `agents.truss` what the agents run on, `said.truss` what is said of a cut and of how the parts ended, `method.truss` the method and what a part is told, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/division`, and `index.js`, which starts the agents |
 | `defaults/defintire/` | The defintire default, in Truss: `truss/` (`define.truss` what counts as a definition, `measure.truss` how what was measured becomes a score and when a score is verified, `ratings.truss` how ratings move and which attempt a climb keeps, `written.truss` a definition written out, `said.truss` the method and what the judge and the climbing agents are told, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs in `bin/<target>/defintire`; `reading.bend` (the two decisions that need a fraction: the number a verifier printed and where it stands), its `LAWS.bend`, `PROOF.bend` and compiled `core.mjs`; and `index.js`, which runs the commands, asks the judge and starts the agents |
 | `defaults/when/` | The when default, in Truss: `truss/` (`words.truss` a text as its words, `cues.truss` what a cue hits, `rules.truss` which rules fire, `said.truss` what is said and how a rule is written, `main.truss` what the host may ask, `wire/` the copy of the shared helpers), the programs built from it in `bin/<target>/when`, and `index.js`, which listens to Pi, reads the rules, asks the program and runs the rules' commands |
@@ -141,8 +141,8 @@ What stays TypeScript or JavaScript, and why, so that nobody has to work it out 
   is done with the answer is Truss's.
 - **Keeping an answer** (`kept`, `remember` in `truss/ask.mjs`): a program answers the same
   question the same way, so remembering what it said decides nothing.
-- **`defaults/bend.js`**: one file a user copies and edits, whose whole work is finding a binary
-  and running it.
+- **`defaults/truss.js` and `defaults/bend.js`**: each one file a user copies and edits, whose
+  whole work is finding a binary and reading or running what is beside it.
 - **`defaults/memory/`**: built in its own repository, where its decisions are still Bend.
 - **The updater's shell script (`SCRIPT` in `src/plugins/update.ts`) and `install.sh`**: they are
   git, npm and the file system from end to end, and they are how every install repairs itself, so
@@ -288,6 +288,10 @@ smallest and reads as the pattern.
   (needs Rust; about ten minutes), then `<dir>/bin` on PATH. The tests look on PATH and in
   `~/.truss/bin`.
 
+- **What the agent writes in by default is Truss too** (the owner's word, December 2026):
+  `defaults/truss.js` says it in the `truss` action's description, as `bend.js` said it of Bend
+  before. Only one default may say "is your default language"; a test holds that.
+
 ## Intrinsic and default plugins
 
 Two classes, and which one a plugin belongs to decides where it lives:
@@ -296,7 +300,7 @@ Two classes, and which one a plugin belongs to decides where it lives:
   updated with this repo.
 - **Default**: not intrinsic. A choice that comes switched on and can be changed or removed without
   touching wizardry. Defaults live in two places:
-  - `defaults/` in this repo: shipped to every install (the `bend` skill, `memory`, `division`, `defintire`, `when`, `queue`). Loaded at boot by
+  - `defaults/` in this repo: shipped to every install (the `truss` and `bend` skills, `memory`, `division`, `defintire`, `when`, `queue`). Loaded at boot by
     `Plugins.boot`; a file of the same name in a plugin directory is loaded instead, and
     `plugin_unload <name>` with `persist: true` switches one off.
   - `$WIZARDRY_HOME/plugins/`: this machine only (a default model). Edit the

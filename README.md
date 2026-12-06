@@ -258,11 +258,16 @@ Plugins load from `~/.wizardry/plugins/`, `./.wizardry/plugins/`, and the list i
 
 A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
 
-- `bend`, the [Bend 2](https://bend-lang.com) skill: its rules for working in Bend are in the `bend`
-  action's description, and calling it returns the language guide (install Bend with
-  `curl -fsSL https://bend-lang.com/install.sh | sh`). It also makes Bend the agent's default
-  language: it writes in Bend whatever Bend can express, and keeps another language for calls
-  into libraries outside Bend, for a codebase already in one, or when you ask for one.
+- `truss`, the [Truss](https://github.com/finiteloop/truss) skill, and the agent's default
+  language: it writes in Truss whatever Truss can express, and keeps another language for calls
+  into libraries outside Truss, for a codebase already in one, or when you ask for one. Its rules
+  are in the `truss` action's description, and calling it returns where the manual is and how to
+  install Truss.
+- `bend`, the [Bend 2](https://bend-lang.com) skill, for a codebase already in Bend and for what
+  Truss cannot express (numbers with a fraction, the GPU): its rules are in the `bend` action's
+  description, and calling it returns the language guide (install Bend with
+  `curl -fsSL https://bend-lang.com/install.sh | sh`). Bend was the default language until
+  December 2026.
 - `memory`, what the agent remembers. A small model turns the session into short timestamped
   observations as it goes; when the context is compacted they take the place of the messages they
   were made from, and the oldest are folded into topics kept per project. Everything is in one
