@@ -1187,7 +1187,7 @@ function $export_folder() {
 }
 
 function $export_store() {
-  return "memory.db";
+  return "alabaster.db";
 }
 
 function $export_data() {
@@ -1199,7 +1199,7 @@ function $export_text() {
 }
 
 function $export_head(_count_0) {
-  return $String_concat({$: "Con", "head": "# What wizardry remembers\n\n", "tail": {$: "Con", "head": $$Nat_show(_count_0), "tail": {$: "Con", "head": $$Bool_pick($$Nat_is_eq(_count_0, 1), " memory", " memories"), "tail": {$: "Con", "head": ", by project and then by time. The same are in `memories.json` as data, and `memory.db` is the\n", "tail": {$: "Con", "head": "store itself: put it back at `~/.wizardry/memory/memory.db` and wizardry remembers all of it again.\n\n", "tail": {$: "Nil"}}}}}});
+  return $String_concat({$: "Con", "head": "# What wizardry remembers\n\n", "tail": {$: "Con", "head": $$Nat_show(_count_0), "tail": {$: "Con", "head": $$Bool_pick($$Nat_is_eq(_count_0, 1), " memory", " memories"), "tail": {$: "Con", "head": ", by project and then by time. The same are in `memories.json` as data, and `alabaster.db` is the\n", "tail": {$: "Con", "head": "store itself: put it back at `~/.wizardry/memory/alabaster.db` and wizardry remembers all of it again.\n\n", "tail": {$: "Nil"}}}}}});
 }
 
 function $export_body(_title_0, _text_0) {

@@ -119,7 +119,7 @@ environment wizardry was started in, so `pi` run from a session is still your Pi
 `~/wizardry-export-<day>` (or the folder you name, which must be new or empty: nothing is
 overwritten). Conversations come from wizardry and from Pi's own setup, each twice: the `.jsonl`
 exactly as it was kept, which `wizardry --session <file>` carries on, and a `.md` beside it to
-read. Memories come as the store itself (`memory.db`), as data and as text. A plugin that keeps
+read. Memories come as the store itself (`alabaster.db`), as data and as text. A plugin that keeps
 data exports its own folder when the `export` event reaches it; a folder nobody exported is
 copied as it is. Logins are not exported.
 
@@ -271,13 +271,27 @@ A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
 - `memory`, what the agent remembers. A small model turns the session into short timestamped
   observations as it goes; when the context is compacted they take the place of the messages they
   were made from, and the oldest are folded into topics kept per project. Everything is in one
-  SQLite file, `~/.wizardry/memory/memory.db`, and the agent recalls it with `mem_search`,
+  SQLite file, `~/.wizardry/memory/alabaster.db`, and the agent recalls it with `mem_search`,
   `mem_timeline` and `mem_get_observations`. `/memory` shows what it holds, `/memory off` stops it
   for a session, and `<private>...</private>` in a message is never remembered. Settings go in
   `~/.wizardry/memory/config.json` (for example `{"model": "radius/claude-haiku-5-5"}`). It joins
   [pi-observational-memory](https://github.com/amosblomqvist/pi-observational-memory) and
   [claude-mem](https://github.com/thedotmack/claude-mem), with its decisions written and proven in
   Bend.
+
+  The file is an Alabaster v1 store. Each memory is one `items` row; `memory_info` adds
+  session and project details. Wizardry needs no CLI or network to store or search memory.
+  With the Alabaster CLI you can also run
+  `alabaster --db ~/.wizardry/memory/alabaster.db search -t observation`.
+  CLI edits affect the same documents Wizardry reads, so use `wizardry export` for a
+  consistent backup before editing. To restore, stop Wizardry and put the exported
+  `alabaster.db` into a clean memory directory.
+
+  On every open, Wizardry reads the old `memory.db` beside it, if present, without writing
+  to it. Existing IDs stay the same. New IDs start above one billion on upgraded stores to
+  leave room for older sessions still writing small IDs. Reopen after those sessions finish
+  to collect late entries, folds and newer topic/journey revisions. Reopening does not
+  duplicate entries. The old file is not a backup of subsequent writes.
 
 - `when`, if-then rules: "whenever you make a UI, make it blue." Say a preference and the agent
   keeps it as a rule in `~/.wizardry/when/rules.json`, with cues for the states it can be in:

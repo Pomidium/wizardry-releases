@@ -16,7 +16,7 @@
 //     recalls it in three steps: mem_search -> mem_timeline -> mem_get_observations.
 //
 // There is no worker, no port and no second login. The store is a SQLite file wizardry owns
-// (~/.wizardry/memory/memory.db), and the observer is a small model reached through the session's
+// (~/.wizardry/memory/alabaster.db), and the observer is a small model reached through the session's
 // own model registry, so it runs on whatever the session is signed in to.
 //
 // Every decision is made in Bend (../memory.bend in the source repository, compiled to core.mjs
@@ -173,7 +173,7 @@ export function apply(ctx, config = {}) {
 
   let store
   let unavailable = ''
-  const ready = openStore(dir === ':memory:' ? ':memory:' : join(dir, 'memory.db')).then(async (opened) => {
+  const ready = openStore(dir === ':memory:' ? ':memory:' : join(dir, 'alabaster.db')).then(async (opened) => {
     if (!live) return opened.close()
     store = opened
     if (cfg.import !== false) {

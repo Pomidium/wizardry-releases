@@ -641,7 +641,7 @@ test('the memory default observes a session, keeps it under the home, recalls it
   assert.equal(loaded.source, join(DEFAULTS_DIR, 'memory', 'index.js'))
   assert.deepEqual(loaded.actions, ['mem_search', 'mem_timeline', 'mem_get_observations'])
   assert.match(await actions.invoke('mem_search', {}, { cwd }), /Memory holds nothing for project "work" yet\./)
-  assert.ok(existsSync(join(home, 'memory', 'memory.db')), 'the store is a file under the home, with no worker behind it')
+  assert.ok(existsSync(join(home, 'memory', 'alabaster.db')), 'the store is a file under the home, with no worker behind it')
 
   // The same plugin with a stand-in for the model, driven by the events wizardry emits.
   await actions.invoke('plugin_unload', { name: 'memory' })
@@ -795,7 +795,7 @@ test('a command the agent runs sees the environment wizardry was started in, not
 test('export copies every conversation and memory to a folder of its own, and never over one that is there', async () => {
   const { user, pi, home, run } = machine()
   const { openStore } = await import('../defaults/memory/store.js')
-  const store = await openStore(join(home, 'memory', 'memory.db'))
+  const store = await openStore(join(home, 'memory', 'alabaster.db'))
   store.add({ kind: 'observation', project: 'work', time: '2026-11-19 10:02', type: 'decision', title: 'Chose blue', text: 'Chose the blue theme over the green one' })
   store.close()
   mkdirSync(join(home, 'notes'))
@@ -813,7 +813,7 @@ test('export copies every conversation and memory to a folder of its own, and ne
     ''].join('\n'))
   assert.deepEqual(tree(join(user, 'keep')), [
     'README.md', 'conversations/pi/--work--/old.jsonl', 'conversations/pi/--work--/old.md', 'conversations/wizardry/new.jsonl',
-    'conversations/wizardry/new.md', 'memory/memories.json', 'memory/memories.md', 'memory/memory.db', 'notes/kept.txt'])
+    'conversations/wizardry/new.md', 'memory/alabaster.db', 'memory/memories.json', 'memory/memories.md', 'notes/kept.txt'])
   assert.ok(!tree(join(user, 'keep')).some((file) => /auth\.json|settings\.json/.test(file)), 'logins are not conversations: they stay where they are')
   assert.equal(readFileSync(join(user, 'keep', 'conversations', 'wizardry', 'new.jsonl'), 'utf8'), readFileSync(join(home, 'sessions', 'new.jsonl'), 'utf8'), 'a conversation is kept exactly as it was')
 

@@ -1,50 +1,84 @@
-// The store: one SQLite file holding every memory, searchable in full text.
-//
-// It keeps and finds; it decides nothing. What is worth keeping, what a search asks for and how
-// a result reads are decided in Bend (core.mjs). SQLite is Node's own (node:sqlite), so there is
-// no worker to start and nothing to install.
-
+// Alabaster v1 (alabaster.py 0.2.0, SCHEMA + FTS). Kept inline so memory works
+// offline with Node's own SQLite, without Python or a separate Alabaster install.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
+const ALABASTER = `
+CREATE TABLE items(
+  id INTEGER PRIMARY KEY, path TEXT UNIQUE, name TEXT, stem TEXT, kind TEXT,
+  size INTEGER, sha TEXT, mtime REAL, added REAL,
+  summary TEXT, body TEXT, tags TEXT DEFAULT '', described INTEGER DEFAULT 0);
+CREATE INDEX items_stem ON items(stem);
+CREATE TABLE tags(item INTEGER REFERENCES items(id) ON DELETE CASCADE, tag TEXT,
+  PRIMARY KEY(item, tag)) WITHOUT ROWID;
+CREATE INDEX tags_tag ON tags(tag);
+CREATE TABLE links(src INTEGER REFERENCES items(id) ON DELETE CASCADE,
+  dst INTEGER REFERENCES items(id) ON DELETE CASCADE, rel TEXT DEFAULT '',
+  PRIMARY KEY(src, dst, rel)) WITHOUT ROWID;
+CREATE INDEX links_dst ON links(dst);
+CREATE TABLE refs(src INTEGER REFERENCES items(id) ON DELETE CASCADE, target TEXT,
+  PRIMARY KEY(src, target)) WITHOUT ROWID;
+CREATE INDEX refs_target ON refs(target);
+CREATE TABLE blobs(item INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE, data BLOB);
+CREATE TABLE log(at REAL, action TEXT, item TEXT, detail TEXT);
+CREATE VIEW doc AS SELECT id,
+  name || char(10) || tags || char(10) || summary || char(10) || body AS text FROM items;
+CREATE VIRTUAL TABLE fts USING fts5(text, content='doc', content_rowid='id',
+  tokenize='trigram', detail=none);
+CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN
+  INSERT INTO fts(rowid, text) SELECT id, text FROM doc WHERE id = new.id; END;
+CREATE TRIGGER items_bd BEFORE DELETE ON items BEGIN
+  INSERT INTO fts(fts, rowid, text) SELECT 'delete', id, text FROM doc WHERE id = old.id; END;
+CREATE TRIGGER items_bu BEFORE UPDATE OF name, summary, body, tags ON items BEGIN
+  INSERT INTO fts(fts, rowid, text) SELECT 'delete', id, text FROM doc WHERE id = old.id; END;
+CREATE TRIGGER items_au AFTER UPDATE OF name, summary, body, tags ON items BEGIN
+  INSERT INTO fts(rowid, text) SELECT id, text FROM doc WHERE id = new.id; END;
+PRAGMA user_version=1;
+`
+
+// The item is the document. Only Wizardry-specific fields live alongside it.
+// Keep the original Porter index for ranked recall as well as Alabaster's trigram search.
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS memories (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL,
-  project TEXT NOT NULL,
-  session TEXT NOT NULL DEFAULT '',
-  time TEXT NOT NULL,
-  epoch INTEGER NOT NULL,
-  type TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL DEFAULT '',
-  summary TEXT NOT NULL DEFAULT '',
-  text TEXT NOT NULL,
-  tokens INTEGER NOT NULL DEFAULT 0,
-  source TEXT NOT NULL DEFAULT 'wizardry',
-  folded INTEGER NOT NULL DEFAULT 0,
-  hash TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS memory_info (
+  id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, project TEXT NOT NULL, session TEXT NOT NULL,
+  time TEXT NOT NULL, epoch INTEGER NOT NULL, type TEXT NOT NULL,
+  tokens INTEGER NOT NULL, source TEXT NOT NULL, folded INTEGER NOT NULL,
+  hash TEXT NOT NULL, titled INTEGER NOT NULL, legacy_id INTEGER UNIQUE,
+  UNIQUE(kind, project, session, hash)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS memories_once ON memories(kind, project, session, hash);
-CREATE INDEX IF NOT EXISTS memories_recent ON memories(project, kind, epoch DESC, id DESC);
+CREATE INDEX IF NOT EXISTS memories_recent ON memory_info(project, kind, epoch DESC, id DESC);
+CREATE VIEW IF NOT EXISTS memories AS SELECT m.*,
+  CASE WHEN m.titled THEN i.name ELSE '' END AS title, i.summary, i.body AS text
+  FROM memory_info m JOIN items i ON i.id=m.id;
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
   title, summary, text, content='memories', content_rowid='id', tokenize='porter unicode61'
 );
-CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-  INSERT INTO memories_fts(rowid, title, summary, text) VALUES (new.id, new.title, new.summary, new.text);
+CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memory_info BEGIN
+  INSERT INTO memories_fts(rowid,title,summary,text) SELECT id,title,summary,text FROM memories WHERE id=new.id;
 END;
-CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-  INSERT INTO memories_fts(memories_fts, rowid, title, summary, text) VALUES ('delete', old.id, old.title, old.summary, old.text);
+CREATE TRIGGER IF NOT EXISTS memories_bd BEFORE DELETE ON items BEGIN
+  INSERT INTO memories_fts(memories_fts,rowid,title,summary,text)
+    SELECT 'delete',id,title,summary,text FROM memories WHERE id=old.id;
 END;
-CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF title, summary, text ON memories BEGIN
-  INSERT INTO memories_fts(memories_fts, rowid, title, summary, text) VALUES ('delete', old.id, old.title, old.summary, old.text);
-  INSERT INTO memories_fts(rowid, title, summary, text) VALUES (new.id, new.title, new.summary, new.text);
+CREATE TRIGGER IF NOT EXISTS memories_bu BEFORE UPDATE OF name,summary,body ON items BEGIN
+  INSERT INTO memories_fts(memories_fts,rowid,title,summary,text)
+    SELECT 'delete',id,title,summary,text FROM memories WHERE id=old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF name,summary,body ON items BEGIN
+  INSERT INTO memories_fts(rowid,title,summary,text) SELECT id,title,summary,text FROM memories WHERE id=new.id;
+END;
+CREATE TRIGGER IF NOT EXISTS memories_title BEFORE UPDATE OF titled ON memory_info WHEN old.titled<>new.titled BEGIN
+  INSERT INTO memories_fts(memories_fts,rowid,title,summary,text)
+    SELECT 'delete',id,title,summary,text FROM memories WHERE id=old.id;
+  INSERT INTO memories_fts(rowid,title,summary,text)
+    SELECT id,CASE WHEN new.titled THEN name ELSE '' END,summary,body FROM items WHERE id=new.id;
 END;
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
-
 const COLUMNS = 'id, kind, project, session, time, epoch, type, title, summary, text, tokens, source, folded'
-const hashOf = (text) => createHash('sha256').update(text).digest('hex').slice(0, 32)
+const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 
 /** node:sqlite, without the "experimental" warning older Node versions print over the terminal. */
 async function sqlite() {
@@ -75,28 +109,21 @@ const epochOf = (time) => {
 /** Open (creating if need be) the store at `file`. Throws when this Node has no SQLite. */
 export async function openStore(file) {
   const { DatabaseSync } = await sqlite()
+  // Older callers may still pass the pre-upgrade filename. Never write to it.
+  if (basename(file) === 'memory.db') file = join(dirname(file), 'alabaster.db')
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;')
-  db.exec(SCHEMA)
-
-  const insert = db.prepare(`INSERT OR IGNORE INTO memories (kind, project, session, time, epoch, type, title, summary, text, tokens, source, hash)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-  const find = db.prepare('SELECT id FROM memories WHERE kind = ? AND project = ? AND session = ? AND hash = ?')
-  const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?')
-  const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-
-  /** Add a memory once: the same text in the same place is the same memory. Returns its id. */
-  function add(row) {
-    const hash = row.hash ?? hashOf(row.text)
-    const session = row.session ?? ''
-    const epoch = row.epoch ?? epochOf(row.time)
-    insert.run(row.kind, row.project, session, row.time, epoch, row.type ?? '', row.title ?? '', row.summary ?? '',
-      row.text, row.tokens ?? 0, row.source ?? 'wizardry', hash)
-    return Number(find.get(row.kind, row.project, session, hash).id)
+  try {
+    db.exec('PRAGMA busy_timeout=15000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL')
+    return connect(db, file, DatabaseSync)
+  } catch (error) {
+    db.close()
+    throw error
   }
+}
 
-  const transaction = (work) => {
+function connect(db, file, DatabaseSync) {
+  function transaction(work) {
     db.exec('BEGIN IMMEDIATE')
     try {
       const result = work()
@@ -108,15 +135,108 @@ export async function openStore(file) {
     }
   }
 
+  transaction(() => {
+    const { user_version } = db.prepare('PRAGMA user_version').get()
+    if (user_version === 0) db.exec(ALABASTER)
+    else if (user_version !== 1) throw new Error(`Unsupported Alabaster version ${user_version}`)
+    db.exec(SCHEMA)
+  })
+
+  const getMeta = db.prepare('SELECT value FROM meta WHERE key = ?')
+  const setMeta = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  const find = db.prepare('SELECT id FROM memory_info WHERE kind=? AND project=? AND session=? AND hash=?')
+  const insert = db.prepare(`INSERT INTO items(id,path,name,stem,kind,size,sha,mtime,added,summary,body,tags,described)
+    VALUES (?,?,?,?,'text',?,?,?,?,?,?,?,1)`)
+  const tag = db.prepare('INSERT INTO tags(item,tag) VALUES (?,?)')
+  const details = db.prepare(`INSERT INTO memory_info
+    (id,kind,project,session,time,epoch,type,tokens,source,folded,hash,titled,legacy_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+  const next = db.prepare('SELECT max(?,coalesce(max(id),0))+1 AS id FROM items')
+  const taken = db.prepare('SELECT 1 FROM items WHERE id=?')
+  const fold = db.prepare('UPDATE memory_info SET folded=1 WHERE id=? AND folded=0')
+
+  // A still-running old session assigns small autoincrement ids and stores them
+  // in its transcript. Leave that range free when upgrading an existing store.
+  const legacy = basename(file) === 'alabaster.db' ? join(dirname(file), 'memory.db') : null
+  const upgrading = legacy && existsSync(legacy)
+  const floor = upgrading ? 1_000_000_000 : 0
+
+  /** Within the caller's write transaction, deduplicate or replace a mutable document. */
+  function save(row, replace = false, legacyId = null) {
+    const { kind, project, session = '', time, epoch = epochOf(time), title = '', summary = '', text } = row
+    const sha = sha256(text)
+    const hash = row.hash ?? sha.slice(0, 32)
+    const existing = find.get(kind, project, session ?? '', hash)
+    if (existing && !replace) return existing.id
+    const id = existing?.id ?? (legacyId && !taken.get(legacyId) ? legacyId : next.get(floor).id)
+    const name = title || `${kind}-${id}.txt`
+    const stem = name.replace(/\.[^.]+$/, '').toLowerCase()
+    const size = Buffer.byteLength(text)
+    if (existing) {
+      db.prepare('UPDATE items SET name=?, stem=?, size=?, sha=?, mtime=?, summary=?, body=? WHERE id=?')
+        .run(name, stem, size, sha, epoch / 1000, summary, text, id)
+      db.prepare('UPDATE memory_info SET tokens=?, time=?, epoch=?, titled=? WHERE id=?')
+        .run(row.tokens, time, epoch, Number(Boolean(title)), id)
+    } else {
+      const tags = [...new Set(['wizardry', kind, project, row.type].filter(Boolean)
+        .map((s) => s.trim().replace(/^#+/, '').toLowerCase().replace(/\s+/g, '-')).filter(Boolean))].sort()
+      insert.run(id, `wizardry:memory/${id}`, name, stem, size, sha, epoch / 1000, Date.now() / 1000, summary, text, tags.join(' '))
+      for (const value of tags) tag.run(id, value)
+      details.run(id, kind, project, session ?? '', time, epoch, row.type ?? '', row.tokens ?? 0,
+        row.source ?? 'wizardry', row.folded ?? 0, hash, Number(Boolean(title)), legacyId)
+    }
+    return id
+  }
+
+  // Read one WAL-consistent snapshot. Commit the cursor with the import, never
+  // before it. Older sessions may also fold observations or rewrite topics.
+  if (upgrading) {
+    const old = new DatabaseSync(legacy, { readOnly: true })
+    try {
+      transaction(() => {
+        old.exec('PRAGMA busy_timeout=5000; BEGIN')
+        if (!old.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories'").get()) return
+        const cursor = Number(getMeta.get('legacy:last-id')?.value ?? 0)
+        let last = cursor
+        for (const row of old.prepare('SELECT * FROM memories WHERE id>? ORDER BY id').iterate(cursor)) {
+          const id = save(row, false, row.id)
+          if (id !== row.id) db.prepare('UPDATE memory_info SET legacy_id=? WHERE id=?').run(row.id, id)
+          if (row.folded) fold.run(id)
+          last = row.id
+        }
+        if (last !== cursor) setMeta.run('legacy:last-id', String(last))
+        const mapped = db.prepare('SELECT epoch FROM memory_info WHERE legacy_id=?')
+        for (const row of old.prepare("SELECT * FROM memories WHERE kind IN ('topic','journey')").iterate()) {
+          const current = mapped.get(row.id)
+          if (current && row.epoch > current.epoch) save(row, true)
+        }
+        const wasFolded = old.prepare('SELECT 1 FROM memories WHERE id=? AND folded=1')
+        const pending = db.prepare(`SELECT id,legacy_id FROM memory_info
+          WHERE kind='observation' AND folded=0 AND legacy_id<=?`).all(cursor)
+        for (const row of pending) if (wasFolded.get(row.legacy_id)) fold.run(row.id)
+        const copy = db.prepare('INSERT OR IGNORE INTO meta(key,value) VALUES (?,?)')
+        // Folding leases belong to the old process, not to this database.
+        for (const { key, value } of old.prepare("SELECT key,value FROM meta WHERE key NOT LIKE 'folding:%'").iterate()) copy.run(key, value)
+      })
+    } finally {
+      old.close()
+    }
+  }
+
+  // If both generations recorded the same text, old transcripts may refer
+  // to its legacy id. Never shadow an already-issued canonical memory id.
+  const alias = db.prepare(`SELECT id FROM memory_info WHERE legacy_id=? AND id<>legacy_id
+    AND NOT EXISTS (SELECT 1 FROM memory_info WHERE id=?)`)
+  const resolve = (id) => alias.get(Number(id), Number(id))?.id ?? Number(id)
   const marks = (items) => items.map(() => '?').join(', ')
 
   return {
     file,
-    add,
-    addAll: (rows) => transaction(() => rows.map(add)),
+    add: (row) => transaction(() => save(row)),
+    addAll: (rows) => transaction(() => rows.map((row) => save(row))),
 
     /** The memories with these ids, in the order asked for. */
     byIds(ids) {
+      ids = ids.map(resolve)
       if (!ids.length) return []
       const rows = db.prepare(`SELECT ${COLUMNS} FROM memories WHERE id IN (${marks(ids)})`).all(...ids)
       const byId = new Map(rows.map((row) => [Number(row.id), row]))
@@ -130,7 +250,7 @@ export async function openStore(file) {
     },
 
     fold(ids) {
-      if (ids.length) db.prepare(`UPDATE memories SET folded = 1 WHERE id IN (${marks(ids)})`).run(...ids)
+      if (ids.length) db.prepare(`UPDATE memory_info SET folded = 1 WHERE id IN (${marks(ids)})`).run(...ids.map(resolve))
     },
 
     /** A project's topics, the most recently written first. */
@@ -140,14 +260,8 @@ export async function openStore(file) {
 
     /** Write a topic, replacing the one filed under the same name. */
     putTopic(project, topic, at = Date.now()) {
-      const existing = find.get('topic', project, '', topic.slug)
-      if (existing) {
-        db.prepare('UPDATE memories SET title = ?, summary = ?, text = ?, tokens = ?, time = ?, epoch = ? WHERE id = ?')
-          .run(topic.title, topic.summary, topic.body, topic.tokens, minute(at), at, existing.id)
-        return Number(existing.id)
-      }
-      return add({ kind: 'topic', project, time: minute(at), epoch: at, type: topic.slug, title: topic.title,
-        summary: topic.summary, text: topic.body, tokens: topic.tokens, hash: topic.slug })
+      return transaction(() => save({ kind: 'topic', project, time: minute(at), epoch: at, type: topic.slug, title: topic.title,
+        summary: topic.summary, text: topic.body, tokens: topic.tokens, hash: topic.slug }, true))
     },
 
     journey(project) {
@@ -155,12 +269,7 @@ export async function openStore(file) {
     },
 
     putJourney(project, text, tokens, at = Date.now()) {
-      const existing = find.get('journey', project, '', 'journey')
-      if (existing) {
-        db.prepare('UPDATE memories SET text = ?, tokens = ?, time = ?, epoch = ? WHERE id = ?').run(text, tokens, minute(at), at, existing.id)
-        return Number(existing.id)
-      }
-      return add({ kind: 'journey', project, time: minute(at), epoch: at, title: 'Journey', text, tokens, hash: 'journey' })
+      return transaction(() => save({ kind: 'journey', project, time: minute(at), epoch: at, title: 'Journey', text, tokens, hash: 'journey' }, true))
     },
 
     /** Memories matching `match` (an FTS query, best first), or the most recent when there is none. */
@@ -181,6 +290,7 @@ export async function openStore(file) {
 
     /** What a project's memory held just before and just after one memory, oldest first, the memory included. */
     around(id, before, after) {
+      id = resolve(id)
       const anchor = db.prepare(`SELECT ${COLUMNS} FROM memories WHERE id = ?`).get(id)
       if (!anchor) return undefined
       const timed = `kind IN ('observation', 'prompt') AND project = ?`
@@ -265,9 +375,9 @@ export async function openStore(file) {
       }
       transaction(() => {
         for (const row of rows) {
-          const id = add({ ...row, tokens: size(row.text), source: 'claude-mem' })
+          const id = save({ ...row, tokens: size(row.text), source: 'claude-mem' })
           // What came from claude-mem is history: it does not join the pool waiting to be folded.
-          if (row.folded) db.prepare('UPDATE memories SET folded = 1 WHERE id = ?').run(id)
+          if (row.folded) fold.run(id)
         }
         setMeta.run('imported:claude-mem', String(Date.now()))
       })

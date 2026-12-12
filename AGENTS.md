@@ -455,7 +455,7 @@ commit `bin/` with it.
 
 - It answers the `export` event with `memory/` in the export: the store itself, and every memory
   as data and as text.
-- Its store is `$WIZARDRY_HOME/memory/memory.db` (SQLite through `node:sqlite`, no worker), and its
+- Its store is `$WIZARDRY_HOME/memory/alabaster.db` (SQLite through `node:sqlite`, no worker), and its
   settings `$WIZARDRY_HOME/memory/config.json`: a shipped default cannot be given a config through
   `plugins.json`, because the persisted entry is skipped once the default has loaded the same file.
 - It is the one plugin that reaches the agent other than through an action: it answers Pi's
