@@ -258,6 +258,15 @@ Plugins load from `~/.wizardry/plugins/`, `./.wizardry/plugins/`, and the list i
 
 A few default plugins ship in [`defaults/`](defaults) and are on for everyone:
 
+- `agent-desktop`, [Vercel Labs’ desktop CLI](https://github.com/vercel-labs/agent-desktop),
+  gives Wizardry the `agent_desktop` action for native apps. Try asking “Check desktop
+  permissions” or “List the buttons in Calculator.” It runs only on demand and uses
+  accessibility by default, not physical input. On macOS, allow Accessibility for the
+  launching app; screen capture separately requires Screen Recording. Snapshots and tool
+  arguments can contain private information and appear in session history. Temporary refs
+  are isolated per plugin instance and removed on unload or normal exit. Installations
+  without optional npm dependencies can omit this plugin.
+
 - `truss`, the [Truss](https://github.com/finiteloop/truss) skill, and the agent's default
   language: it writes in Truss whatever Truss can express, and keeps another language for calls
   into libraries outside Truss, for a codebase already in one, or when you ask for one. Its rules

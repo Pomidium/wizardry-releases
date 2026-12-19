@@ -141,6 +141,7 @@ What stays TypeScript or JavaScript, and why, so that nobody has to work it out 
   is done with the answer is Truss's.
 - **Keeping an answer** (`kept`, `remember` in `truss/ask.mjs`): a program answers the same
   question the same way, so remembering what it said decides nothing.
+- **`defaults/agent-desktop.js`**: the Cordis action schema and Node child-process bridge to the optional agent-desktop CLI. The CLI owns desktop behavior; test the bridge with `node --test test/agent-desktop.test.mjs` after building.
 - **`defaults/truss.js` and `defaults/bend.js`**: each one file a user copies and edits, whose
   whole work is finding a binary and reading or running what is beside it.
 - **`defaults/memory/`**: built in its own repository, where its decisions are still Bend.
@@ -300,7 +301,7 @@ Two classes, and which one a plugin belongs to decides where it lives:
   updated with this repo.
 - **Default**: not intrinsic. A choice that comes switched on and can be changed or removed without
   touching wizardry. Defaults live in two places:
-  - `defaults/` in this repo: shipped to every install (the `truss` and `bend` skills, `memory`, `division`, `defintire`, `when`, `queue`). Loaded at boot by
+  - `defaults/` in this repo: shipped to every install (`agent-desktop`, the `truss` and `bend` skills, `memory`, `division`, `defintire`, `when`, `queue`). Loaded at boot by
     `Plugins.boot`; a file of the same name in a plugin directory is loaded instead, and
     `plugin_unload <name>` with `persist: true` switches one off.
   - `$WIZARDRY_HOME/plugins/`: this machine only (a default model). Edit the
