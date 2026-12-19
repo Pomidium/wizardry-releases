@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { core } from '../core.js'
-import { APP_DIR, updateCommand } from './update.js'
+import { coreBridge as core } from '../bridge/core.js'
+import { APP_DIR, updateCommand } from '../update.js'
 
 function describe(verb: string, plugin: { name: string; state: string; actions: string[] }) {
   return core.loadedText(verb, plugin.name, plugin.state, plugin.actions)

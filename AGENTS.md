@@ -88,6 +88,34 @@ install over on its first start (`~/.izardry` becomes `~/.wizardry` with a link 
 `IZARDRY_HANDOFF` and the `izardry.ref` git setting are still read. Nothing else should say
 izardry; a working clone may still sit in a directory of that name.
 
+## How the parts fit together
+
+Start with **who owns the state**. Boot assembles the services and builtins. A plugin
+owns a Cordis fiber, not the registry it writes to. Pi presents what the registry holds.
+Only Truss decides policy. Arrows here mean “calls”, not “owns”:
+
+    bin → boot → Actions, Plugins, Pi and the builtin definitions
+    Plugins → discovery → module loading → Cordis fiber → registrations
+    Pi tool ────────┐
+                    ├→ Actions.execute → before → wraps → body → after
+    plugin invoke ──┘
+    each host → bridge/<part> → wire → core/<part>/bin
+
+Follow a change by its invariant, then run the named test in `test/`:
+
+| Invariant | Where to follow it | Test |
+|---|---|---|
+| An action belongs to its registering fiber. A failed load leaves neither actions nor saved choices. | [load](src/plugins.ts) → [normalise](src/plugin/module.ts) → [register](src/actions.ts); disposal unwinds effects | [plugin-contract](test/plugin-contract.test.mjs) |
+| Boot and keep see the same candidates. Only explicit persistence changes the next boot. | [discovery](src/plugin/discovery.ts) → [lifecycle](src/plugins.ts) → [settings](src/plugin/settings.ts) | [wizardry](test/wizardry.test.mjs) |
+| A refused call never enters a wrap. An admitted call shares its failure history across both entry points. | [Pi adapter](src/action/pi-tool.ts) or [invoke](src/actions.ts) → [executor](src/action/execute.ts) | [action-contract](test/action-contract.test.mjs) |
+| Pi keeps native content blocks. Plugin calls get text, including inside wraps. | [dispatch](src/action/execute.ts) → [conversion](src/action/convert.ts) | [action-contract](test/action-contract.test.mjs) |
+| Each question belongs to one program. The combined API and narrow imports reuse the same answers. | [facade](src/core.ts) → [bridges](src/bridge/) → [wire](src/bridge/wire.ts) | [bridge-contract](test/bridge-contract.test.mjs) |
+| No static runtime import cycles. Only boot imports builtin definitions. | [boot](src/boot.ts); shared update operations live [outside the plugin](src/update.ts) so manual update works when automatic update is off | [architecture](test/architecture.test.mjs) |
+
+These are executable checks, not a formal proof of the host. They cover static imports
+and selected lifecycle traces; runtime Cordis lookups and arbitrary third-party plugins
+are not part of the import graph.
+
 ## Source map
 
 Read in this order:
@@ -98,12 +126,12 @@ Read in this order:
 | `core/args/` | The command line, in Truss: `truss/` (`args.truss` how it splits between wizardry and Pi, `said.truss` what is said of it, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/args` |
 | `core/keep/` | Export and delete, in Truss: `truss/` (`paths.truss` what lies inside what, `export.truss` what an export holds and how a conversation reads in it, `delete.truss` what `delete` may remove and when, `asked.truss` their command line, `said.truss` what they say, `main.truss` what the host may ask, `wire/` the copy of the shared helpers) and the programs in `bin/<target>/keep` |
 | `core/core/` | What wizardry decides, computes or says, in Truss: `truss/` (`plugins.truss` which plugins load at boot, what switching one off or on writes down and which files are plugins; `tools.truss` what a restart carries over, `focus`, rtk and what the updater said; `session.truss` when a session restarts, which actions wait, `become`, `think`, gate; `prompt.truss` the standing prompt, what a plugin may add to it, walls and the manual `cordis_inspect` ends with; `home.truss` where wizardry's directory is, the old name, where Pi is pointed and what comes over from its own setup, /default; `said.truss` and `messages.truss` the words; `main.truss` what the host may ask; `wire/` the copy of the shared helpers) and the programs in `bin/<target>/core` |
-| `src/core.ts` | The only asker of the core's programs: arrays in, arrays out, no decisions |
-| `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Bend answered. Nothing here decides or computes |
+| `src/core.ts` | Combined API for the CLI and compatibility; import individual adapters from `src/bridge/{core,args,keep,look}.ts` elsewhere |
+| `src/*.ts` below | The host: calls into Pi, Cordis and Node, acting on what Truss answered. Nothing here decides or computes |
 | `src/boot.ts` | Building the Cordis root: `Actions`, `Plugins`, the builtin set, plugin directories |
-| `src/actions.ts` | The `Action` type, `ActionEnv` (`{ cwd, signal, update, pi }`), the registry, action wraps, and the `action/*` events |
+| `src/actions.ts` | Registry, wraps and `action/*` events. `src/action/` holds types, execution, conversions and the Pi tool adapter |
 | `src/pi.ts` | The `Pi` service: hosts Pi as an extension, declares actions as tools, slash commands, restart handoff, the `pi/*` and `task/end` events |
-| `src/plugins.ts` | Loading/unloading plugin files (jiti), plugin shapes (`normalise`), persistence in `plugins.json` |
+| `src/plugins.ts` | Fiber lifecycle. `src/plugin/` holds discovery, module loading (jiti), and settings (`plugins.json`) |
 | `src/bin.ts` | CLI: arg split between wizardry and Pi, session dir, restart-on-exit |
 | `src/apart.ts` | Pointing Pi at wizardry's own directory, bringing logins over once, and the environment a command the agent runs sees |
 | `src/keep.ts` | `wizardry export` and `wizardry delete`, and the `export` event plugins answer |
@@ -127,7 +155,7 @@ formatting, layout, filtering, choosing); every text wizardry composes for the u
 the help and the error messages included. That is the owner's standing rule, as "write it in
 Bend" was before December 2026. Before adding a line of TypeScript or JavaScript, ask whether it
 decides or computes; if it does, it goes in a `.truss` file with a one-line crossing in
-`src/core.ts`. How a part is written, built and asked is the next section.
+`src/bridge/<part>.ts`. How a part is written, built and asked is the next section.
 
 What stays TypeScript or JavaScript, and why, so that nobody has to work it out again:
 
@@ -145,7 +173,7 @@ What stays TypeScript or JavaScript, and why, so that nobody has to work it out 
 - **`defaults/truss.js` and `defaults/bend.js`**: each one file a user copies and edits, whose
   whole work is finding a binary and reading or running what is beside it.
 - **`defaults/memory/`**: built in its own repository, where its decisions are still Bend.
-- **The updater's shell script (`SCRIPT` in `src/plugins/update.ts`) and `install.sh`**: they are
+- **The updater's shell script (`SCRIPT` in `src/update.ts`) and `install.sh`**: they are
   git, npm and the file system from end to end, and they are how every install repairs itself, so
   they stay in the one language every machine runs without a build.
 - **The tests**: `node:test` drives them, and they check the programs against what they replaced.
@@ -157,7 +185,7 @@ One piece is still Bend: `defaults/defintire/reading.bend`, which needs numbers 
 
 - **wizardry runs where Truss builds**: Apple-silicon Macs, Linux on ARM64 and on x86-64. The
   owner chose that when the core moved. The core cannot stay out of the way as a default does.
-  On any other machine `src/core.ts` says so and ends before anything is asked (the one text
+  On any other machine `src/bridge/wire.ts` says so and ends before anything is asked (the one text
   of wizardry's that is not in Truss: no program can run there to say it), and names the way
   back: `WIZARDRY_REF=everywhere sh install.sh`. `everywhere` is a branch of the public mirror
   that stays at the last version whose core was Bend (`Pomidium/wizardry@e7a2bbb`); the
@@ -210,7 +238,7 @@ smallest and reads as the pattern.
   Truss holds what `write_byte` wrote until the program exits, so no answer arrives while it
   waits for the next question (`Files.write_all_output` does write at once, but everything a
   part says goes through `write_byte`).
-- **The core asks through `kept`.** `program(url, name, { kept: true })` in `src/core.ts`
+- **The core asks through `kept`.** `program(url, name, { kept: true })` in `src/bridge/wire.ts`
   remembers an answer for the fields it was given: the core is asked the same things over and
   over while the screen is drawn, and a program answers the same question the same way. Never
   use it for a part whose answer depends on anything but what it is sent (the time, a file).

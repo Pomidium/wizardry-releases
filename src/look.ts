@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { keyHint, keyText, rawKeyHint, type Theme } from '@earendil-works/pi-coding-agent'
 import { isViewportTUI, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type TUI } from '@earendil-works/pi-tui'
 import type { RegisteredAction } from './actions.js'
-import { core } from './core.js'
+import { lookBridge as look, resultViewsAhead } from './bridge/look.js'
+import { coreBridge as core, briefAhead } from './bridge/core.js'
+import { argsBridge } from './bridge/args.js'
 
 /** How wizardry looks in the terminal: its logo, its startup header, its colors and how tool calls read. None of it reaches the agent. */
 
@@ -15,7 +17,7 @@ export const THEME_PAIR = 'wizardry-light/wizardry'
 
 /** Pi arguments that put wizardry's colors on, unless the user asked for a theme of their own. */
 export function themeArgs(argv: string[]) {
-  return core.themeArgs(argv, THEME_DIR, THEME_PAIR)
+  return argsBridge.themeArgs(argv, THEME_DIR, THEME_PAIR)
 }
 
 /**
@@ -23,11 +25,11 @@ export function themeArgs(argv: string[]) {
  * (core/look/truss/caps.truss); that every frame has the plain cap's shape and that frame 0
  * is the plain cap, so a header that never animates shows the logo.
  */
-export const HAT = core.hat()
+export const HAT = look.hat()
 export const HAT_FRAMES = 8
 export const HAT_INTERVAL_MS = 320
 
-const FRAMES = Array.from({ length: HAT_FRAMES }, (_, frame) => core.hatFrame(frame))
+const FRAMES = Array.from({ length: HAT_FRAMES }, (_, frame) => look.hatFrame(frame))
 
 /** The cap's rows on one frame of its twinkle. Every frame has HAT's size. */
 export function hatFrame(frame: number) {
@@ -40,7 +42,7 @@ export function hatFrame(frame: number) {
  */
 function paint(row: string, theme: Theme) {
   return row.replace(/[*+.]|[^*+.]+/g, (part) => {
-    const color = core.ink(part)
+    const color = look.ink(part)
     const painted = theme.fg(color as Parameters<Theme['fg']>[0], part)
     return color === 'text' ? theme.bold(painted) : painted
   })
@@ -54,7 +56,7 @@ export function hatLines(theme: Theme, frame = 0) {
  * The small cap that stands where Pi's spinner did while the agent works: one row, a spark
  * drifting off its tip. Every frame is the same width, so the message beside it stays put.
  */
-export const SMALL_HAT = core.smallHat()
+export const SMALL_HAT = look.smallHat()
 
 /** What `ui.setWorkingIndicator` takes. Pi draws custom frames as given, so they carry their own colors. */
 export function workingIndicator(theme: Theme) {
@@ -77,7 +79,7 @@ function compactHints() {
  */
 function pack(items: string[], separator: string, width: number) {
   let at = 0
-  return core.pack(items.map((item) => visibleWidth(item)), visibleWidth(separator), width)
+  return look.pack(items.map((item) => visibleWidth(item)), visibleWidth(separator), width)
     .map((count) => items.slice(at, (at += count)).join(separator))
 }
 
@@ -139,8 +141,8 @@ export class Header implements Component {
   private tick() {
     const tui = this.tui as (Screen & { previousViewportTop?: unknown }) | undefined
     if (!tui) return
-    if (!core.capMoves(isViewportTUI(tui as TUI), tui.previousViewportTop === 0)) return
-    this.frame = core.nextFrame(this.frame)
+    if (!look.capMoves(isViewportTUI(tui as TUI), tui.previousViewportTop === 0)) return
+    this.frame = look.nextFrame(this.frame)
     tui.requestRender()
   }
 
@@ -170,8 +172,8 @@ export class Header implements Component {
 
     // Where the text goes, and which row holds what, is decided in Truss: beside the cap, against
     // its brim, when there is room, and under it otherwise. Wrapping and cutting are pi-tui's.
-    const { where, room } = core.layout(width, hatWidth)
-    const rows = where === 'Beside' ? core.headerBeside(hat, text(room), hatWidth) : core.headerUnder(hat, text(room))
+    const { where, room } = look.layout(width, hatWidth)
+    const rows = where === 'Beside' ? look.headerBeside(hat, text(room), hatWidth) : look.headerUnder(hat, text(room))
     return [...rows, ...this.pluginRows(width)].map((row) => truncateToWidth(row, width))
   }
 
@@ -181,8 +183,8 @@ export class Header implements Component {
     const plugins = this.plugins?.() ?? []
     if (!plugins.length) return []
     const body = this.expanded
-      ? core.pluginRows(plugins)
-      : core.indented(wrapTextWithAnsi(core.pluginLine(plugins), Math.max(1, width - 2)))
+      ? look.pluginRows(plugins)
+      : look.indented(wrapTextWithAnsi(look.pluginLine(plugins), Math.max(1, width - 2)))
     return ['', theme.fg('mdHeading', '[Plugins]'), ...body.map((line) => theme.fg('dim', line))]
   }
 }
@@ -193,7 +195,7 @@ export class Header implements Component {
  * tools keep their names (read, bash, ...), and an action's `title` overrides all of it.
  */
 export function actionTitle(action: Pick<RegisteredAction, 'name' | 'owner' | 'title' | 'native'>) {
-  return core.actionTitle(action.title, !!action.native, action.name, action.owner)
+  return look.actionTitle(action.title, !!action.native, action.name, action.owner)
 }
 
 /** A list of plain values reads as "a, b"; anything else nested stays JSON. */
@@ -212,7 +214,7 @@ function brief(value: unknown) {
 }
 
 function whole(value: unknown) {
-  return core.expand(plain(value) ?? JSON.stringify(value, null, 2) ?? String(value), '    ')
+  return look.expand(plain(value) ?? JSON.stringify(value, null, 2) ?? String(value), '    ')
 }
 
 /** The arguments a call was given: the ones left out (null under strict schemas) are not shown. */
@@ -233,7 +235,8 @@ export function outputOf(content: readonly any[]): string {
  * costs a run, and three thousand of them ten seconds.
  */
 export function drawAhead(calls: readonly unknown[], outputs: readonly string[]) {
-  core.drawAhead(calls.flatMap((args) => givenOf(args).map(([, value]) => told(value))), outputs)
+  briefAhead(calls.flatMap((args) => givenOf(args).map(([, value]) => told(value))))
+  resultViewsAhead(outputs)
 }
 
 /**
@@ -243,8 +246,8 @@ export function drawAhead(calls: readonly unknown[], outputs: readonly string[])
  */
 export function callText(action: Pick<RegisteredAction, 'name' | 'owner' | 'title' | 'native'>, args: unknown, theme: Theme, expanded: boolean) {
   const title = actionTitle(action)
-  const owner = core.words(action.owner)
-  const mine = core.mine(title, owner)
+  const owner = look.words(action.owner)
+  const mine = look.mine(title, owner)
   const head = mine
     ? theme.bold(theme.fg('accent', owner)) + theme.bold(theme.fg('toolTitle', title.slice(owner.length)))
     : theme.bold(theme.fg('toolTitle', title))
@@ -253,17 +256,17 @@ export function callText(action: Pick<RegisteredAction, 'name' | 'owner' | 'titl
   const key = (name: string) => theme.fg('muted', `${name}:`)
   if (expanded) return [head, ...given.map(([name, value]) => `  ${key(name)} ${theme.fg('text', whole(value))}`)].join('\n')
   // Every value of the call is asked for in one run, not one run each.
-  if (given.length > 1) core.drawAhead(given.map(([, value]) => told(value)), [])
+  if (given.length > 1) briefAhead(given.map(([, value]) => told(value)))
   return `${head}  ${given.map(([name, value]) => `${key(name)} ${theme.fg('text', brief(value))}`).join(theme.fg('muted', ' · '))}`
 }
 
 /** What a call came back with, below its title: the first lines, and how many more there are. */
 export function resultText(output: string, theme: Theme, expanded: boolean) {
   // The first ten lines unless expanded; which and how many are hidden is decided in Truss.
-  const { shown, more, blank } = core.resultView(output, expanded)
+  const { shown, more, blank } = look.resultView(output, expanded)
   if (blank) return ''
   const hint = more > 0
-    ? `\n${theme.fg('muted', core.moreHint(more))} ${keyHint('app.tools.expand', 'to expand')}${theme.fg('muted', ')')}`
+    ? `\n${theme.fg('muted', look.moreHint(more))} ${keyHint('app.tools.expand', 'to expand')}${theme.fg('muted', ')')}`
     : ''
   return `\n${shown.map((line) => theme.fg('toolOutput', line)).join('\n')}${hint}`
 }

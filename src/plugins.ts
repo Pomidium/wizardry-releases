@@ -1,11 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, extname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { Context, Inject, Service, type Fiber } from '@deepseek-ai/cordis'
-import { createJiti } from 'jiti'
-import type { Action } from './actions.js'
-import { core } from './core.js'
+import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
+import { coreBridge as core } from './bridge/core.js'
+import { builtinSource, discoverPlugins, isBuiltinSource, resolveSource } from './plugin/discovery.js'
+import { createModuleLoader, loadPlugin, normalise } from './plugin/module.js'
+import { persistKeep, persistLoad, persistUnload, readSaved } from './plugin/settings.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -29,38 +26,30 @@ export interface PluginsConfig {
   shipped?: string
 }
 
-interface Saved {
-  load: { source: string; config?: unknown }[]
-  disabled: string[]
-}
+export { normalise }
 
-const MODULE_FILES = ['.ts', '.mts', '.js', '.mjs']
-
-const here = fileURLToPath(new URL('.', import.meta.url))
-
-/** Loads, unloads and remembers plugins. Every plugin runs on the root context. */
+/**
+ * Owns the plugin lifecycle on the Cordis root: discovery -> boot -> load/unload/reload -> keep/restore.
+ * Every plugin runs on the root context; discovery, module loading and persistence live in `./plugin/`.
+ */
 export class Plugins extends Service {
   private records = new Map<string, PluginRecord>()
-  private jiti = createJiti(import.meta.url, {
-    moduleCache: false,
-    fsCache: false,
-    alias: {
-      wizardry: join(here, 'index.js'),
-      cordis: fileURLToPath(import.meta.resolve('@deepseek-ai/cordis')),
-    },
-  })
+  private defaults: string[] = []
+  private cwd = process.cwd()
+  private importFile = createModuleLoader()
 
   constructor(ctx: Context, private config: PluginsConfig) {
     super(ctx, 'plugins')
   }
 
+  /** wizardry's own directory, normally ~/.wizardry. */
+  get home() {
+    return this.config.home
+  }
+
   list() {
-    return [...this.records.values()].map((record) => ({
-      name: record.name,
-      source: record.source,
-      state: core.stateName(record.fiber.state),
-      actions: this.ctx.root.get('actions')!.list().filter((action) => action.owner === record.name).map((action) => action.name),
-    }))
+    const actions = this.ctx.root.get('actions')!.list()
+    return [...this.records.values()].map((record) => this.describe(record, actions))
   }
 
   builtins() {
@@ -72,39 +61,47 @@ export class Plugins extends Service {
     return [...this.records.values()].map(({ name, source, config }) => ({ name, source, config }))
   }
 
-  /** Make the loaded set match a snapshot: unload what it lacks, load what it has. Returns failures. */
-  async restore(snapshot: { name: string; source: string; config?: unknown }[], cwd: string) {
+  /** Bring up the defaults, the plugin directories, and whatever was persisted. */
+  async boot(defaults: string[], cwd: string) {
+    this.defaults = defaults
+    this.cwd = cwd
+    const saved = readSaved(this.config.home)
     const failures: string[] = []
-    // Which go is decided in Truss, where it is checked or tested that what the session runs on stays.
-    for (const name of core.restoreUnloads([...this.records.keys()], snapshot.map((entry) => entry.name))) await this.unload(name)
-    for (const entry of snapshot) {
-      if (this.records.has(entry.name)) continue
-      try {
-        await this.load(entry.source, entry.config, { cwd })
-      } catch (error: any) {
-        failures.push(core.said.loadFailed(entry.source, String(error?.message ?? error)))
+
+    for (const name of core.builtinsAtBoot(defaults, saved.disabled)) {
+      await this.tryLoad(builtinSource(name), undefined, cwd, failures)
+    }
+
+    const { shipped, found } = this.discover()
+    // Which of them load is decided in Truss, where it is checked or tested that a shipped default
+    // steps aside for a file of the same name in a plugin directory, which is how a user changes
+    // one without touching wizardry, and that nothing switched off is loaded.
+    for (const entry of core.plan(shipped, found, saved.disabled)) {
+      await this.tryLoad(entry.path, undefined, cwd, failures)
+    }
+
+    for (const entry of saved.load) {
+      if (!core.among(this.loadedSources(), entry.source)) {
+        await this.tryLoad(entry.source, entry.config, cwd, failures)
       }
     }
     return failures
   }
 
-  /** wizardry's own directory, normally ~/.wizardry. */
-  get home() {
-    return this.config.home
-  }
-
   /** Load a plugin from a builtin name or a file/directory path. */
   async load(source: string, config?: unknown, options: { persist?: boolean; cwd?: string } = {}) {
-    const resolved = this.resolve(source, options.cwd ?? process.cwd())
-    const module = resolved.startsWith('builtin:')
-      ? this.config.builtins[resolved.slice('builtin:'.length)]
-      : await this.jiti.import(resolved)
-    const builtin = resolved.startsWith('builtin:') ? resolved.slice('builtin:'.length) : undefined
-    const plugin = normalise(module, builtin ?? core.stem(basename(resolved)), builtin)
+    const resolved = resolveSource(source, {
+      cwd: options.cwd ?? process.cwd(),
+      builtins: this.config.builtins,
+    })
+    const plugin = await loadPlugin(resolved, {
+      builtins: this.config.builtins,
+      importFile: this.importFile,
+    })
     if (this.records.has(plugin.name)) throw new Error(core.said.alreadyLoaded(plugin.name))
 
     const fiber = this.ctx.root.plugin(plugin, config)
-    const record: PluginRecord = { name: plugin.name, source: resolved, config, fiber }
+    const record: PluginRecord = { name: plugin.name, source: resolved.source, config, fiber }
     this.records.set(plugin.name, record)
     try {
       await fiber.await()
@@ -113,41 +110,33 @@ export class Plugins extends Service {
       await fiber.dispose().catch(() => {})
       throw error
     }
+
     if (options.persist) {
-      // What is written down is decided in Truss, where it is checked or tested that a plugin switched off
-      // stays off at the next boot, one switched back on comes back, and no other is touched.
-      this.save((saved) => {
-        saved.disabled = core.switchedOn(saved.disabled, plugin.name)
-        if (core.remembered(resolved.startsWith('builtin:'), this.isDefault(plugin.name))) {
-          saved.load = saved.load.filter((entry) => entry.source !== resolved)
-          saved.load.push({ source: resolved, config })
-        }
+      persistLoad(this.config.home, {
+        name: plugin.name,
+        source: resolved.source,
+        config,
+        isBuiltin: resolved.kind === 'builtin',
+        isDefault: this.isDefault(plugin.name),
       })
     }
-    return this.list().find((entry) => entry.name === plugin.name)!
+    return this.describe(record)
   }
 
   async unload(name: string, options: { persist?: boolean } = {}) {
-    const record = this.records.get(name)
-    if (!record) throw new Error(core.said.notLoaded(name))
-    if (core.isCore(name)) throw new Error(core.said.runsOnIt(name, 'unloaded'))
+    const record = this.requireRemovable(name, 'unloaded')
     this.records.delete(name)
     await record.fiber.dispose()
     if (options.persist) {
-      this.save((saved) => {
-        saved.load = saved.load.filter((entry) => entry.source !== record.source)
-        saved.disabled = core.switchedOff(saved.disabled, name)
-      })
+      persistUnload(this.config.home, { name, source: record.source })
     }
   }
 
   /** Unload and load again from source, picking up edits to the file. */
   async reload(name: string) {
-    const record = this.records.get(name)
-    if (!record) throw new Error(core.said.notLoaded(name))
-    if (core.isCore(name)) throw new Error(core.said.runsOnIt(name, 'reloaded'))
+    const record = this.requireRemovable(name, 'reloaded')
     await this.unload(name)
-    return this.load(record.source, record.config)
+    return this.load(record.source, record.config, { cwd: this.cwd })
   }
 
   /**
@@ -156,149 +145,68 @@ export class Plugins extends Service {
    */
   keep() {
     const loaded = [...this.records.values()]
-    const names = loaded.map((record) => record.name)
-    const wouldLoad = [...this.defaults, ...this.shipped().map((entry) => entry.name), ...this.found().map((entry) => entry.name)]
-    this.save((saved) => {
-      // What is switched off is decided in Truss, where it is checked or tested that nothing loaded now is.
-      saved.disabled = core.keptOff(wouldLoad, names)
-      saved.load = loaded
-        .filter((record) => core.remembered(record.source.startsWith('builtin:'), this.isDefault(record.name)))
-        .map(({ source, config }) => ({ source, config }))
+    const { shipped, found } = this.discover()
+    const wouldLoad = [...this.defaults, ...shipped.map((entry) => entry.name), ...found.map((entry) => entry.name)]
+    persistKeep(this.config.home, {
+      wouldLoad,
+      loaded: loaded.map((record) => ({
+        name: record.name,
+        source: record.source,
+        config: record.config,
+        isBuiltin: isBuiltinSource(record.source),
+        isDefault: this.isDefault(record.name),
+      })),
     })
-    return names
+    return loaded.map((record) => record.name)
   }
 
-  private cwd = process.cwd()
-  private shipped = () => pluginFiles(this.config.shipped ?? join(here, '..', 'defaults'))
-  // Both directories are the same one when wizardry runs from its own home's parent (e.g. ~).
-  private found = () => core.pluginDirs(join(this.config.home, 'plugins'), join(this.cwd, '.wizardry', 'plugins')).flatMap((dir) => pluginFiles(dir))
-
-  /** Bring up the defaults, the plugin directories, and whatever was persisted. */
-  async boot(defaults: string[], cwd: string) {
-    this.defaults = defaults
-    this.cwd = cwd
-    const saved = this.saved()
+  /** Make the loaded set match a snapshot: unload what it lacks, load what it has. Returns failures. */
+  async restore(snapshot: { name: string; source: string; config?: unknown }[], cwd: string) {
     const failures: string[] = []
-    const attempt = async (source: string, config?: unknown) => {
-      try {
-        await this.load(source, config, { cwd })
-      } catch (error: any) {
-        failures.push(core.said.loadFailed(source, String(error?.message ?? error)))
-      }
+    // Which go is decided in Truss, where it is checked or tested that what the session runs on stays.
+    for (const name of core.restoreUnloads([...this.records.keys()], snapshot.map((entry) => entry.name))) {
+      await this.unload(name)
     }
-    for (const name of core.builtinsAtBoot(defaults, saved.disabled)) await attempt(`builtin:${name}`)
-    const found = this.found()
-    const shipped = this.shipped()
-    // Which of them load is decided in Truss, where it is checked or tested that a shipped default
-    // steps aside for a file of the same name in a plugin directory, which is how a user changes
-    // one without touching wizardry, and that nothing switched off is loaded.
-    for (const entry of core.plan(shipped, found, saved.disabled)) await attempt(entry.path)
-    for (const entry of saved.load) {
-      if (!core.among([...this.records.values()].map((record) => record.source), entry.source)) await attempt(entry.source, entry.config)
+    for (const entry of snapshot) {
+      if (this.records.has(entry.name)) continue
+      await this.tryLoad(entry.source, entry.config, cwd, failures)
     }
     return failures
   }
 
-  private defaults: string[] = []
+  private discover() {
+    return discoverPlugins({ home: this.config.home, cwd: this.cwd, shipped: this.config.shipped })
+  }
 
   private isDefault(name: string) {
     return this.defaults.includes(name)
   }
 
-  private resolve(source: string, cwd: string) {
-    const bare = source.startsWith('builtin:') ? source.slice('builtin:'.length) : source
-    if (core.isBuiltinSource(source.startsWith('builtin:'), bare in this.config.builtins, existsSync(resolve(cwd, source)))) {
-      return `builtin:${bare}`
-    }
-    if (source.startsWith('builtin:')) throw new Error(core.said.noBuiltin(bare, this.builtins()))
-    const inHome = core.underHome(source)
-    const expanded = inHome === undefined ? source : join(homedir(), inHome)
-    const path = isAbsolute(expanded) ? expanded : resolve(cwd, expanded)
-    if (!existsSync(path)) throw new Error(core.said.noPluginAt(path))
-    if (statSync(path).isDirectory()) {
-      const file = entryFile(path)
-      if (!file) throw new Error(core.said.noEntry(path))
-      return file
-    }
-    return path
+  private loadedSources() {
+    return [...this.records.values()].map((record) => record.source)
   }
 
-  private get file() {
-    return join(this.config.home, 'plugins.json')
+  private requireRemovable(name: string, verb: string): PluginRecord {
+    const record = this.records.get(name)
+    if (!record) throw new Error(core.said.notLoaded(name))
+    if (core.isCore(name)) throw new Error(core.said.runsOnIt(name, verb))
+    return record
   }
 
-  private saved(): Saved {
+  private async tryLoad(source: string, config: unknown, cwd: string, failures: string[]) {
     try {
-      const data = JSON.parse(readFileSync(this.file, 'utf8'))
-      // Names only: what is switched off is decided in Truss, which takes text.
-      const disabled = Array.isArray(data.disabled) ? data.disabled.filter((name: unknown) => typeof name === 'string') : []
-      return { load: Array.isArray(data.load) ? data.load : [], disabled }
-    } catch {
-      return { load: [], disabled: [] }
+      await this.load(source, config, { cwd })
+    } catch (error: any) {
+      failures.push(core.said.loadFailed(source, String(error?.message ?? error)))
     }
   }
 
-  private save(change: (saved: Saved) => void) {
-    const saved = this.saved()
-    change(saved)
-    mkdirSync(this.config.home, { recursive: true })
-    writeFileSync(this.file, `${JSON.stringify(saved, null, 2)}\n`)
-  }
-}
-
-/** The loadable plugins in a directory, by file name without extension. */
-function pluginFiles(dir: string) {
-  if (!existsSync(dir)) return []
-  return readdirSync(dir).sort().flatMap((entry) => {
-    const path = join(dir, entry)
-    const folder = statSync(path).isDirectory()
-    return core.usable(entry, folder, folder && !!entryFile(path)) ? [{ name: core.stem(entry), path }] : []
-  })
-}
-
-function entryFile(dir: string) {
-  try {
-    const main = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).main
-    if (typeof main === 'string' && existsSync(join(dir, main))) return join(dir, main)
-  } catch {}
-  for (const ext of MODULE_FILES) {
-    if (existsSync(join(dir, `index${ext}`))) return join(dir, `index${ext}`)
-  }
-  return undefined
-}
-
-/**
- * Accept the shapes a plugin module can take and return one Cordis object plugin.
- *
- * A module is a function `(ctx, config)`, a class, an object with `apply`, or a bare
- * `actions` array; the first three may sit on the default export or be the module itself.
- * `actions` is always injected, so a plugin can call `ctx.actions.register` without declaring it.
- */
-export function normalise(module: any, fallbackName: string, forcedName?: string) {
-  const exported = module?.default ?? module
-  const body = typeof exported === 'function' || typeof exported?.apply === 'function'
-    ? exported
-    : typeof module?.apply === 'function' ? module : undefined
-  const declared: Action[] | undefined = exported?.actions ?? module?.actions
-  if (!body && !Array.isArray(declared)) {
-    throw new TypeError('a plugin exports a function (ctx, config), a class, an object with apply(), or an `actions` array')
-  }
-
-  const pick = (key: string) => exported?.[key] ?? module?.[key]
-  const ownName = typeof body === 'function' ? body.name : undefined
-  const exportedName = typeof exported === 'function' ? undefined : exported?.name
-  const name = core.pickName([forcedName, exportedName, module?.name, ownName, fallbackName])
-  const isClass = typeof body === 'function' && /^class[\s{]/.test(Function.prototype.toString.call(body))
-
-  return {
-    name,
-    inject: { actions: null, ...Inject.resolve(pick('inject')) },
-    Config: pick('Config'),
-    apply(ctx: Context, config: unknown) {
-      for (const action of declared ?? []) ctx.actions.register(action)
-      if (!body) return
-      if (isClass) return new body(ctx, config)?.[Service.init]?.()
-      return typeof body === 'function' ? body(ctx, config) : body.apply(ctx, config)
-    },
+  private describe(record: PluginRecord, actions = this.ctx.root.get('actions')!.list()) {
+    return {
+      name: record.name,
+      source: record.source,
+      state: core.stateName(record.fiber.state),
+      actions: actions.filter((action) => action.owner === record.name).map((action) => action.name),
+    }
   }
 }

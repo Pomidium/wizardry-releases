@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { core } from '../core.js'
+import { coreBridge as core } from '../bridge/core.js'
 
 export interface RtkConfig {
   /** Path to the rtk executable. Default: found on PATH or in the usual install directories. */

@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { core } from '../core.js'
+import { coreBridge as core } from '../bridge/core.js'
 import { actionTitle } from '../look.js'
 
 export interface GateConfig {

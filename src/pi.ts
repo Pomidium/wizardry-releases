@@ -1,9 +1,9 @@
 import { Context, Service } from '@deepseek-ai/cordis'
-import { main, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from '@earendil-works/pi-coding-agent'
-import type { ActionEnv, ActionResult, RegisteredAction } from './actions.js'
-import { Text } from '@earendil-works/pi-tui'
-import { core } from './core.js'
-import { actionTitle, callText, drawAhead, Header, outputOf, resultText, workingIndicator } from './look.js'
+import { main, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { toPiTool } from './action/pi-tool.js'
+import type { RegisteredAction } from './actions.js'
+import { coreBridge as core } from './bridge/core.js'
+import { drawAhead, Header, outputOf, workingIndicator } from './look.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -203,7 +203,7 @@ export class Pi extends Service {
   private attach(pi: ExtensionAPI) {
     this.api = pi
     this.bound = false
-    for (const action of this.actions.list()) pi.registerTool(this.toTool(action))
+    for (const action of this.actions.list()) pi.registerTool(toPiTool(this.actions, action))
     for (const name of this.commands.keys()) this.declare(name)
     this.ctx.root.emit('pi/ready', pi)
 
@@ -268,12 +268,12 @@ export class Pi extends Service {
   private expose(action: RegisteredAction) {
     if (!this.api) return
     const { name } = action
-    if (!this.bound) return void this.api.registerTool(this.toTool(action))
+    if (!this.bound) return void this.api.registerTool(toPiTool(this.actions, action))
     // Whether it is in front afterwards is decided in Truss: a tool the agent put away with
     // `focus` stays away, one whose plugin was loaded again comes back, one that waits waits.
     const front = core.inFront(true, core.among(this.api.getAllTools().map((tool) => tool.name), name),
       core.among(this.api.getActiveTools(), name), this.gone.delete(name), core.among(this.waiting(), name))
-    this.api.registerTool(this.toTool(action))
+    this.api.registerTool(toPiTool(this.actions, action))
     // Pi puts a tool it has not seen in front and leaves one it knows where it was.
     const active = this.api.getActiveTools()
     if (front !== core.among(active, name)) this.api.setActiveTools(front ? core.focusActive(active, [], [name]) : core.without(active, [name]))
@@ -283,62 +283,5 @@ export class Pi extends Service {
     if (!this.api || !this.bound) return
     this.gone.add(action.name)
     this.api.setActiveTools(core.without(this.api.getActiveTools(), [action.name]))
-  }
-
-  private toTool(action: RegisteredAction): ToolDefinition<any, any> {
-    const { name } = action
-    const actions = this.actions
-    const live = () => {
-      const current = actions.get(name)
-      if (!current) throw new Error(core.said.actionGone(name))
-      return current
-    }
-    const envOf = (signal: AbortSignal | undefined, onUpdate: any, piCtx: ExtensionContext): ActionEnv => ({
-      cwd: piCtx?.cwd ?? process.cwd(),
-      signal,
-      pi: piCtx,
-      update: (text) => onUpdate?.({ content: [{ type: 'text', text }], details: undefined }),
-    })
-
-    const shown = actions.describe(action)
-
-    if (action.native) {
-      return {
-        ...action.native,
-        description: shown.description,
-        parameters: shown.parameters,
-        execute: (id, params, signal, onUpdate, piCtx) => {
-          const current = live()
-          return actions.run(current, params, envOf(signal, onUpdate, piCtx), (params) =>
-            current.native!.execute(id, params, signal, onUpdate, piCtx))
-        },
-      }
-    }
-
-    return {
-      name,
-      label: actionTitle(action),
-      description: shown.description,
-      parameters: shown.parameters,
-      // How the call reads to the user. Pi's own tools (the `native` branch above) bring their own.
-      renderCall: (args, theme, context) => {
-        const text = context.lastComponent instanceof Text ? context.lastComponent : new Text('', 0, 0)
-        text.setText(callText(action, args, theme, context.expanded))
-        return text
-      },
-      renderResult: (result, { expanded }, theme, context) => {
-        const text = context.lastComponent instanceof Text ? context.lastComponent : new Text('', 0, 0)
-        const output = outputOf(result.content)
-        text.setText(resultText(output, theme, expanded))
-        return text
-      },
-      execute: async (_id, params, signal, onUpdate, piCtx) => {
-        const current = live()
-        const env = envOf(signal, onUpdate, piCtx)
-        const result: ActionResult = await actions.run(current, params, env, (params) => current.execute!(params, env))
-        if (typeof result === 'string') return { content: [{ type: 'text', text: result }], details: undefined }
-        return { content: [{ type: 'text', text: result?.text ?? '' }], details: result?.details }
-      },
-    }
   }
 }

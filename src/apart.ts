@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { core } from './core.js'
+import { coreBridge as core } from './bridge/core.js'
 
 /**
  * wizardry kept apart from Pi's own setup.

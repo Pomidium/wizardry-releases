@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { createEditToolDefinition, createReadToolDefinition, createWriteToolDefinition } from '@earendil-works/pi-coding-agent'
-import { core } from '../core.js'
+import { coreBridge as core } from '../bridge/core.js'
 
 /** Pi's file tools, each one an action. Searching and listing are `bash`'s: one way to do a thing. */
 export const fs = {

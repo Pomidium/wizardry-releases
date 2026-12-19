@@ -6,7 +6,8 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { oldPi } from './apart.js'
 import { boot, wizardryHome } from './boot.js'
-import { core, type Exported } from './core.js'
+import { coreBridge as core } from './bridge/core.js'
+import { keepBridge as keep, type Exported } from './bridge/keep.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -58,7 +59,7 @@ function conversations(dir: string) {
     for (const entry of readdirSync(at, { withFileTypes: true })) {
       const path = join(at, entry.name)
       if (entry.isDirectory()) walk(path)
-      else if (entry.isFile() && core.isConversation(entry.name)) found.push(relative(dir, path))
+      else if (entry.isFile() && keep.isConversation(entry.name)) found.push(relative(dir, path))
     }
   }
   if (existsSync(dir)) walk(dir)
@@ -106,8 +107,8 @@ function transcript(file: string) {
       continue
     }
     const at = stamp(entry?.timestamp)
-    if (entry?.type === 'session') out.push(core.transcriptHead(basename(file), String(entry.cwd ?? ''), at))
-    else for (const piece of pieces(entry)) out.push(core.piece(piece.kind, piece.name, at, piece.text))
+    if (entry?.type === 'session') out.push(keep.transcriptHead(basename(file), String(entry.cwd ?? ''), at))
+    else for (const piece of pieces(entry)) out.push(keep.piece(piece.kind, piece.name, at, piece.text))
   }
   return out.join('')
 }
@@ -119,16 +120,16 @@ const folders = (dir: string) => (existsSync(dir) ? readdirSync(dir, { withFileT
  * when it could not be finished.
  */
 export async function exportTo(dir: string, at: Places = places()) {
-  if (!core.exportFits(dir, at.home, at.old)) throw new Error(core.exportInside(dir))
-  if (taken(dir)) throw new Error(core.exportTaken(dir))
+  if (!keep.exportFits(dir, at.home, at.old)) throw new Error(keep.exportInside(dir))
+  if (taken(dir)) throw new Error(keep.exportTaken(dir))
   mkdirSync(dir, { recursive: true })
-  const tallies = core.origins(at.home, at.old).map(({ name, dir: from }) => {
+  const tallies = keep.origins(at.home, at.old).map(({ name, dir: from }) => {
     const files = conversations(from)
     for (const rel of files) {
-      const to = core.conversationTo(dir, name, rel)
+      const to = keep.conversationTo(dir, name, rel)
       mkdirSync(dirname(to), { recursive: true })
       copyFileSync(join(from, rel), to)
-      writeFileSync(core.readable(to), transcript(to))
+      writeFileSync(keep.readable(to), transcript(to))
     }
     return { name, from, count: files.length }
   })
@@ -145,13 +146,13 @@ export async function exportTo(dir: string, at: Places = places()) {
     if (quiet === undefined) delete process.env.WIZARDRY_NO_UPDATE
     else process.env.WIZARDRY_NO_UPDATE = quiet
   }
-  for (const name of core.leftOver(folders(at.home), folders(dir))) {
+  for (const name of keep.leftOver(folders(at.home), folders(dir))) {
     cpSync(join(at.home, name), join(dir, name), { recursive: true })
-    wrote.push(core.leftOverLine(name))
+    wrote.push(keep.leftOverLine(name))
   }
 
-  const lines = core.exportLines(tallies, wrote)
-  writeFileSync(join(dir, 'README.md'), core.exportReadme(core.day(stamp(Date.now())), lines))
+  const lines = keep.exportLines(tallies, wrote)
+  writeFileSync(join(dir, 'README.md'), keep.exportReadme(core.day(stamp(Date.now())), lines))
   return lines
 }
 
@@ -168,25 +169,25 @@ function taken(dir: string) {
 function exportDir(chosen: string, at: Places) {
   const day = core.day(stamp(Date.now()))
   let again = 0
-  let dir = real(core.exportDir(chosen ? resolve(chosen) : '', at.userhome, day, again))
-  while (!chosen && taken(dir)) dir = real(core.exportDir('', at.userhome, day, ++again))
+  let dir = real(keep.exportDir(chosen ? resolve(chosen) : '', at.userhome, day, again))
+  while (!chosen && taken(dir)) dir = real(keep.exportDir('', at.userhome, day, ++again))
   return dir
 }
 
 /** `wizardry export [folder]`. Returns the exit code. */
 export async function exportCommand(argv: string[]) {
-  const asked = core.exportAsked(argv)
+  const asked = keep.exportAsked(argv)
   if (asked === undefined) {
-    process.stderr.write(`${core.exportUsage()}\n`)
+    process.stderr.write(`${keep.exportUsage()}\n`)
     return 2
   }
   const at = places()
   const dir = exportDir(asked, at)
   try {
-    process.stdout.write(core.updateSaid(core.exportSaid(dir, await exportTo(dir, at))))
+    process.stdout.write(core.updateSaid(keep.exportSaid(dir, await exportTo(dir, at))))
     return 0
   } catch (error: any) {
-    process.stderr.write(`${core.updateSaid(core.exportBroke(String(error?.message ?? error)))}\n`)
+    process.stderr.write(`${core.updateSaid(keep.exportBroke(String(error?.message ?? error)))}\n`)
     return 1
   }
 }
@@ -217,31 +218,31 @@ function linksAmong(paths: string[]) {
 
 /** `wizardry delete <what> [--yes] [--to <folder>] [--no-export]`. Returns the exit code. */
 export async function deleteCommand(argv: string[], invoked = process.argv[1]) {
-  const asked = core.deleteAsked(argv)
+  const asked = keep.deleteAsked(argv)
   if (!asked.clear) {
-    process.stderr.write(core.deleteUsage())
+    process.stderr.write(keep.deleteUsage())
     return 2
   }
   const at = places()
   const to = asked.waived ? '' : exportDir(asked.to, at)
   // What may go is decided in Truss, where it is checked or tested that it never includes the user's home
   // directory or the export, and that the old setup never includes wizardry.
-  const why = core.whyNot(asked.what, at.home, at.old, at.userhome, to)
+  const why = keep.whyNot(asked.what, at.home, at.old, at.userhome, to)
   if (why) {
     process.stderr.write(`${core.updateSaid(why)}\n`)
     return 1
   }
-  const doomed = core.doomed(asked.what, at.home, at.old, at.userhome, to).filter((path) => existsSync(path))
+  const doomed = keep.doomed(asked.what, at.home, at.old, at.userhome, to).filter((path) => existsSync(path))
   if (!doomed.length) {
-    process.stdout.write(`${core.updateSaid(core.nothingThere(asked.what))}\n`)
+    process.stdout.write(`${core.updateSaid(keep.nothingThere(asked.what))}\n`)
     return 0
   }
-  const dirs = core.linkDirs(invoked ?? '', process.env.WIZARDRY_BIN_DIR ?? '', at.userhome)
-  const candidates = [...dirs.flatMap((dir) => (existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [])), core.oldHomeLink(at.userhome)]
-  const links = core.dangling(linksAmong(candidates), doomed)
+  const dirs = keep.linkDirs(invoked ?? '', process.env.WIZARDRY_BIN_DIR ?? '', at.userhome)
+  const candidates = [...dirs.flatMap((dir) => (existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [])), keep.oldHomeLink(at.userhome)]
+  const links = keep.dangling(linksAmong(candidates), doomed)
   const rows = doomed.map((path) => ({ path, bytes: bytes(path) }))
   if (!asked.yes) {
-    process.stdout.write(core.deletePreview(asked.what, rows, links, to, asked.waived))
+    process.stdout.write(keep.deletePreview(asked.what, rows, links, to, asked.waived))
     return 0
   }
 
@@ -252,20 +253,20 @@ export async function deleteCommand(argv: string[], invoked = process.argv[1]) {
       exported = 'Kept'
     } catch (error: any) {
       exported = 'Failed'
-      process.stderr.write(`${core.updateSaid(core.exportFirstFailed(String(error?.message ?? error)))}\n`)
+      process.stderr.write(`${core.updateSaid(keep.exportFirstFailed(String(error?.message ?? error)))}\n`)
     }
   }
   // Whether anything goes now is decided in Truss: nothing without --yes, nothing after an export that failed.
-  const going = core.goes(doomed, asked.yes, exported)
+  const going = keep.goes(doomed, asked.yes, exported)
   if (!going.length) return 1
   for (const path of going) rmSync(path, { recursive: true, force: true })
   // A folder named two ways lists its links twice: a link already gone is gone.
-  for (const link of core.goes(links, asked.yes, exported)) rmSync(link, { force: true })
-  for (const dir of core.goes(core.emptied(asked.what, doomed, at.userhome), asked.yes, exported)) {
+  for (const link of keep.goes(links, asked.yes, exported)) rmSync(link, { force: true })
+  for (const dir of keep.goes(keep.emptied(asked.what, doomed, at.userhome), asked.yes, exported)) {
     try {
       rmdirSync(dir)
     } catch {}
   }
-  process.stdout.write(core.updateSaid(core.deletedSaid(rows, links, to, asked.waived)))
+  process.stdout.write(core.updateSaid(keep.deletedSaid(rows, links, to, asked.waived)))
   return 0
 }

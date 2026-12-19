@@ -4,7 +4,8 @@ import { basename, dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { parseArgs } from '@earendil-works/pi-coding-agent'
 import { Actions } from './actions.js'
-import { core } from './core.js'
+import { coreBridge as core } from './bridge/core.js'
+import { argsBridge } from './bridge/args.js'
 import { Pi } from './pi.js'
 import { Plugins } from './plugins.js'
 import { cordis } from './plugins/cordis.js'
@@ -103,5 +104,5 @@ export async function boot(options: BootOptions = {}) {
 export function restartArgs(rest: string[], session?: string) {
   const parsed = parseArgs(rest)
   // Pi says which arguments were messages; which of the rest carry over is decided in Truss.
-  return core.restartArgs(rest, core.saidOf(parsed.messages, parsed.fileArgs), session && existsSync(session) ? session : undefined)
+  return core.restartArgs(rest, argsBridge.saidOf(parsed.messages, parsed.fileArgs), session && existsSync(session) ? session : undefined)
 }

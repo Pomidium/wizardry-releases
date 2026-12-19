@@ -8,7 +8,7 @@ import { core } from './core.js'
 import { deleteCommand, exportCommand } from './keep.js'
 import { THEME_DIR, THEME_PAIR, VERSION } from './look.js'
 import type { Handoff } from './pi.js'
-import { APP_DIR, updateNow } from './plugins/update.js'
+import { APP_DIR, updateNow } from './update.js'
 
 async function run() {
   const renamed = adoptOldName()

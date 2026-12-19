@@ -1,62 +1,10 @@
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent'
-import { core } from './core.js'
+import { toActionResult } from './action/convert.js'
+import { ActionExecutor, dispatchAction } from './action/execute.js'
+import type { Action, ActionEnv, ActionResult, ActionWrap, PiCall, RegisteredAction } from './action/types.js'
+import { coreBridge as core } from './bridge/core.js'
 
-/** What an action hands back: plain text, or text plus structured details. */
-export type ActionResult = string | { text: string; details?: unknown }
-
-/** What an action is told about the call it is serving. */
-export interface ActionEnv {
-  cwd: string
-  signal?: AbortSignal
-  /** Stream partial output while the action runs. */
-  update?: (text: string) => void
-  /** The Pi extension context of the calling session, when Pi made the call. */
-  pi?: ExtensionContext
-}
-
-/**
- * An action: one thing the agent may choose to do.
- *
- * `parameters` is a JSON Schema object (TypeBox schemas are JSON Schema).
- * `native` carries a ready-made Pi tool definition instead of `parameters`/`execute`.
- */
-export interface Action<P = any> {
-  name: string
-  description: string
-  /**
-   * What the user sees a call to this action named as. Default: the plugin's name, then the
-   * action's, as words ("subagent create"). The agent always calls it by `name`.
-   */
-  title?: string
-  /**
-   * The name of an action this one waits behind: it is not in the agent's tool list until that
-   * one has been called in the session. For a skill's working actions, behind the one that
-   * explains it. Waiting behind an action nobody registered is not waiting.
-   */
-  after?: string
-  parameters?: Record<string, unknown>
-  execute?: (params: P, env: ActionEnv) => ActionResult | Promise<ActionResult>
-  native?: ToolDefinition<any, any>
-}
-
-/**
- * A layer one plugin puts around another plugin's action. It can add parameters and a note to
- * the description, and run code around the call. It lasts as long as the plugin that added it.
- */
-export interface ActionWrap {
-  /** Appended to the action's description, so the agent can see what the layer does. */
-  note?: string
-  /** Extra JSON Schema properties the layer accepts on the action's parameters. */
-  properties?: Record<string, unknown>
-  /** Run around the call. Pass (possibly changed) params to `next`; the layer's own properties must be removed. */
-  around?: (params: any, env: ActionEnv, next: (params: any) => Promise<any>) => Promise<any>
-}
-
-export interface RegisteredAction extends Action {
-  /** Name of the plugin whose fiber owns the action. */
-  owner: string
-}
+export type { Action, ActionEnv, ActionResult, ActionWrap, PiCall, RegisteredAction } from './action/types.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -80,11 +28,11 @@ declare module '@deepseek-ai/cordis' {
 export class Actions extends Service {
   private store = new Map<string, RegisteredAction>()
   private wraps = new Map<string, ActionWrap[]>()
-  /** How many times in a row each call (an action with its arguments) has failed. */
-  private fails = new Map<string, number>()
+  private executor: ActionExecutor
 
   constructor(ctx: Context) {
     super(ctx, 'actions')
+    this.executor = new ActionExecutor(ctx.root, (name) => this.wraps.get(name) ?? [])
   }
 
   /** Register an action for as long as the calling plugin stays loaded. */
@@ -126,7 +74,9 @@ export class Actions extends Service {
       this.wraps.set(name, [...(this.wraps.get(name) ?? []), wrap])
       changed()
       return () => {
-        this.wraps.set(name, (this.wraps.get(name) ?? []).filter((entry) => entry !== wrap))
+        const rest = (this.wraps.get(name) ?? []).filter((entry) => entry !== wrap)
+        if (rest.length) this.wraps.set(name, rest)
+        else this.wraps.delete(name)
         changed()
       }
     }, `actions.wrap("${name}")`)
@@ -152,45 +102,30 @@ export class Actions extends Service {
     return [...this.store.values()]
   }
 
+  /**
+   * Look up and execute a registered action through the single shared pipeline
+   * (events, wraps, cancellation, failure walling). Preserves the calling surface’s result shape.
+   */
+  async execute(
+    name: string,
+    params: unknown,
+    env: ActionEnv = { cwd: process.cwd() },
+    pi?: PiCall,
+  ): Promise<unknown> {
+    const action = this.store.get(name)
+    if (!action) {
+      throw new Error(pi ? core.said.actionGone(name) : core.said.noAction(name))
+    }
+    return this.run(action, params, env, (nextParams) => dispatchAction(action, nextParams, env, pi))
+  }
+
   /** Run an action outside a Pi tool call, for example from another plugin. */
   async invoke(name: string, params: unknown, env: ActionEnv = { cwd: process.cwd() }): Promise<ActionResult> {
-    const action = this.store.get(name)
-    if (!action) throw new Error(core.said.noAction(name))
-    return this.run(action, params, env, async (params) => {
-      if (action.execute) return action.execute(params, env)
-      const result = await action.native!.execute('invoke', params, env.signal, undefined, env.pi as any)
-      const text = result.content.map((part: any) => (part.type === 'text' ? part.text : `[${part.type}]`)).join('\n')
-      return { text, details: result.details }
-    })
+    return toActionResult(await this.execute(name, params, env))
   }
 
   /** Run one execution through the before/after events and the action's wraps. */
   async run<T>(action: RegisteredAction, params: unknown, env: ActionEnv, body: (params: any) => Promise<T> | T): Promise<T> {
-    const refusal = await this.ctx.root.serial('action/before', action, params, env)
-    if (typeof refusal === 'string') throw new Error(refusal)
-    const layers = (this.wraps.get(action.name) ?? []).filter((wrap) => wrap.around)
-    const call = layers.reduce<(params: any) => Promise<T>>(
-      (next, wrap) => (params) => wrap.around!(params, env, next),
-      async (params) => body(params),
-    )
-    let key = action.name
-    try {
-      key += JSON.stringify(params)
-    } catch {}
-    try {
-      const result = await call(params)
-      this.fails.delete(key)
-      this.ctx.root.emit('action/after', action, params, { result })
-      return result
-    } catch (error: any) {
-      this.ctx.root.emit('action/after', action, params, { error })
-      // What a repeated failure says is decided in Truss: nothing more the first time (a_first_failure_says_nothing).
-      const fails = core.failsAfter(true, this.fails.get(key) ?? 0)
-      if (this.fails.size > 500) this.fails.clear()
-      this.fails.set(key, fails)
-      const said = String(error?.message ?? error)
-      const walled = core.walled(fails, said)
-      throw walled === said ? error : new Error(walled, { cause: error })
-    }
+    return this.executor.run(action, params, env, body)
   }
 }

@@ -3,6 +3,8 @@
 A CLI agent: **Pi on Cordis**. Cordis is the bottom layer, Pi is a plugin loaded onto it, and
 everything the agent can do is a tool call it chooses to make.
 
+[How the parts fit together](AGENTS.md#how-the-parts-fit-together) · [Source map](AGENTS.md#source-map)
+
 ## Install
 
 ```
