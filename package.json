@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json && chmod +x dist/bin.js",
     "truss": "sh truss/build.sh",
     "core": "cd defaults/defintire && bend PROOF.bend && bend reading.bend -o core.mjs && cd ../.. && npm run truss",
+    "closure": "npm run --silent build && node --test test/architecture.test.mjs test/closure.test.mjs",
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {

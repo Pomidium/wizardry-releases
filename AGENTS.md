@@ -8,6 +8,35 @@ inside a session, retrieve it with the `cordis_map` action, which reads the AGEN
 to the running install. The short manual for writing plugins in-session is the `shape` text in
 `core/core/truss/prompt.truss`, shown by `cordis_inspect`. When the plugin API changes, update all three.
 
+## Architectural closure — start here for a new capability
+
+An independent default should add one owner, not change how Wizardry works. First read
+this section and [the action contract](src/action/types.ts). For a plain action, add
+`defaults/<name>.js` exporting a name and an actions array. For private helpers, use
+`defaults/<name>/index.js` and colocate them. Registration is automatic. Use Cordis
+services and events rather than importing another plugin. Add a focused test showing
+the new behavior and what happens on unload. No catalog edit is required.
+
+**Acceptance budget:** 1 discoverable new owner, 0 host edits, 0 peer edits, 0 private
+imports, 0 runtime import cycles in the host. For this budget the runtime is `src/`,
+`core/`, `truss/` and `defaults/`. Tests, docs and package metadata are outside that count;
+review new dependencies separately. Handwritten JS/TS in src and defaults stays at or
+below 1,000 lines per module. A file split alone does not establish independence.
+
+- `npm run closure` builds and checks the boundaries, then exercises the same example
+  with 0 and 100 peers. These checks also run in `npm test`.
+- **For each independent addition**, run `CLOSURE_BASE=HEAD npm run closure` before
+  committing, or substitute the commit before the feature. This also checks the actual
+  tracked and nonignored untracked diff. Report its footprint and the focused test.
+  Missing bases, empty changes and undiscoverable entries fail, not pass.
+- If the public contract is insufficient, name the missing primitive and give a failing
+  example. Review that host change separately; do not label it an independent extension.
+
+See [the checks](test/closure.test.mjs). Static literal imports and changed files are
+proxies for context needed, not a count of what an agent read. Computed imports, shared
+state, semantic duplication and dependency cost still require review. The fixture
+checks composability, not constant execution time or correctness of a new plugin.
+
 ## What this is
 
 **Pi on Cordis.** `boot()` builds a Cordis root context; the action registry, the plugin loader,
